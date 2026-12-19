@@ -5,6 +5,8 @@ project(ZMackity VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(ZMACKITY_COPY_PLUGINS "Copy built plugins into the system plugin folders" ON)
+
 # JUCE: use the local install in ~/JUCE/install if there is one, otherwise download it.
 list(APPEND CMAKE_PREFIX_PATH "$ENV{HOME}/JUCE/install")
 find_package(JUCE CONFIG QUIET)
@@ -30,7 +32,7 @@ juce_add_plugin(ZMackity
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD     TRUE
+    COPY_PLUGIN_AFTER_BUILD     ${ZMACKITY_COPY_PLUGINS}
     AU_MAIN_TYPE                kAudioUnitType_Effect
     VST3_CATEGORIES             Fx Filter Distortion
     FORMATS                     AU VST3 Standalone
@@ -88,6 +90,17 @@ target_link_libraries(ZMackityHarness PRIVATE
     juce::juce_audio_utils
     juce::juce_recommended_config_flags)
 
-# CLAP load test: ./build/ZMackityClapTest build/ZMackity_artefacts/Release/CLAP/Z-Mackity.clap
-add_executable(ZMackityClapTest tests/ClapLoadTest.cpp)
-target_link_libraries(ZMackityClapTest PRIVATE clap)
+# CLAP load test (macOS): ./build/ZMackityClapTest build/ZMackity_artefacts/Release/CLAP/Z-Mackity.clap
+if(APPLE)
+    add_executable(ZMackityClapTest tests/ClapLoadTest.cpp)
+    target_link_libraries(ZMackityClapTest PRIVATE clap)
+endif()
+
+# Run all tests with: ctest --test-dir build -C Release --output-on-failure
+enable_testing()
+add_test(NAME dsp COMMAND ZMackityDspTest)
+add_test(NAME plugin-harness COMMAND ZMackityHarness "${CMAKE_BINARY_DIR}")
+if(APPLE)
+    add_test(NAME clap-load
+             COMMAND ZMackityClapTest "${CMAKE_BINARY_DIR}/ZMackity_artefacts/$<CONFIG>/CLAP/Z-Mackity.clap")
+endif()

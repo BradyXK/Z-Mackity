@@ -1,5 +1,7 @@
 # Z-Mackity
 
+[![Build and test](https://github.com/BradyXK/Z-Mackity/actions/workflows/build.yml/badge.svg)](https://github.com/BradyXK/Z-Mackity/actions/workflows/build.yml)
+
 A morphing Airwindows Z-plane filter (lowpass → bandpass → highpass) feeding Airwindows Mackity distortion, with a tempo-synced LFO. CLAP, AU, VST3 and Standalone, built with JUCE 9.
 
 By BradyXK Designs.
@@ -53,11 +55,15 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-Builds are copied to `~/Library/Audio/Plug-Ins/{CLAP,Components,VST3}` automatically.
+Builds are copied to `~/Library/Audio/Plug-Ins/{CLAP,Components,VST3}` automatically. Add `-DZMACKITY_COPY_PLUGINS=OFF` to skip that.
+
+GitHub Actions builds and tests every push on macOS and Windows. See [.github/workflows/build.yml](.github/workflows/build.yml).
 
 ## Tests
 
 ```bash
+ctest --test-dir build -C Release --output-on-failure              # runs all of the below except auval
+
 ./build/ZMackityDspTest                                              # filter/Mackity/LFO maths
 ./build/ZMackityHarness_artefacts/Release/ZMackityHarness build      # host sync, random-parameter run, GUI snapshots → build/*.png
 auval -v aufx Zmk1 Bxkd                                              # Apple AU validation
