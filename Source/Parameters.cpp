@@ -122,24 +122,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         juce::ParameterID (lfoTarget, 1), "LFO Target", lfoTargetNames, 0));
 
     // Post filter (second Z filter after Mackity) and feedback loop.
-    layout.add (percentParam (postAmount, "Post Amount", 0.0f));
+    layout.add (percentParam (postAmount, "Filter 2 Amount", 0.0f));
     layout.add (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID (postCutoff, 1), "Post Cutoff", logRange (20.0f, 20000.0f), 4000.0f,
+        juce::ParameterID (postCutoff, 1), "Filter 2 Cutoff", logRange (20.0f, 20000.0f), 4000.0f,
         Attributes().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return formatHz (v); })
             .withValueFromStringFunction ([] (const juce::String& s) {
                 const auto v = s.getFloatValue();
                 return s.containsIgnoreCase ("k") ? v * 1000.0f : v;
             })));
     layout.add (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID (postMorph, 1), "Post Morph", juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f,
+        juce::ParameterID (postMorph, 1), "Filter 2 Morph", juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f,
         Attributes().withStringFromValueFunction ([] (float v, int) { return formatMorph (v); })
             .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue() / 100.0f; })));
     layout.add (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID (postPoles, 1), "Post Poles", juce::NormalisableRange<float> (1.0f, 4.0f, 0.01f), 1.0f,
+        juce::ParameterID (postPoles, 1), "Filter 2 Poles", juce::NormalisableRange<float> (1.0f, 4.0f, 0.01f), 1.0f,
         Attributes().withStringFromValueFunction ([] (float v, int) {
             return juce::String (v, 1) + " (" + juce::String (juce::roundToInt (v * 12.0f)) + " dB/oct)";
         })));
     layout.add (percentParam (feedback, "Feedback", 0.0f));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (routing, 1), "Routing", routingNames, 0));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (lfoFilter, 1), "LFO Filter", lfoFilterNames, 0));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (oversampling, 1), "Oversampling",
+                                                              oversamplingNames, defaultOversampling));
 
     return layout;
 }

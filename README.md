@@ -10,12 +10,16 @@ By BradyXK Designs.
 
 ## Signal flow
 
-```
-input → (+) → Z morph filter → Mackity ─┬→ post Z morph filter ─→ blend (Post Amount) → mix with dry → output
-         ↑    (LP/BP/HP, 1–4 stages)    │   (independent LP/BP/HP)
-         └──────── × Feedback ──────────┘   (30 Hz highpass + soft limit in the loop)
+Three routing modes. Feedback always comes from Mackity's output, through a 30 Hz highpass and soft limiter.
 
-LFO → one of: Cutoff, Morph, Mackity Drive
+```
+Serial          in (+fb) → Filter 1 → Mackity → Filter 2 (blended in by Amount) → out
+Parallel        in (+fb) ─┬→ Filter 1 ─┐
+                          └→ Filter 2 ─┴→ balance + sum → Mackity → out
+Dirty + Clean   in (+fb) → Filter 1 → Mackity ─┐
+                in ──────→ Filter 2 (clean) ───┴→ balance + sum → out
+
+LFO → Cutoff or Morph of Filter 1, Filter 2 or both; or Mackity Drive
 ```
 
 ## Controls
@@ -35,15 +39,19 @@ LFO → one of: Cutoff, Morph, Mackity Drive
 | | Shape | Sine, Triangle, Saw Up, Saw Down, Square, S&H |
 | | Depth | At 100%: Cutoff ±4 octaves, Morph ±50%, Drive ±24 dB |
 | | Target | Cutoff, Morph or (Mackity) Drive |
+| | Filter | For Cutoff and Morph: Filter 1, Filter 2, or Both (both move by the same amount from their own settings) |
 | Master | Mix, Output | Dry/wet blend and final level |
-| Post filter | Amount | Blends a second, independent Z filter in after Mackity (0% = off) |
-| | Cutoff, Morph, Poles | Same as the main filter, set independently |
+| Header | Oversampling | Off, 2x (default), 4x or 8x. Runs both filters, Mackity and the feedback loop at that multiple of the host rate to cut aliasing. Adds a small latency (at 48 kHz: 49, 61 or 65 samples), reported to the host; the dry signal is delayed to match |
+| Filter 2 | Routing | Serial, Parallel or Dirty + Clean (switching fades briefly so it doesn't click) |
+| | Amount / Balance | Serial: how much of Filter 2 is blended in after Mackity (0% = off). Parallel modes: balance between the two paths; at 50% both play at full level, at 0% only Filter 1 |
+| | Cutoff, Morph, Poles | Same as Filter 1, set independently |
 | Feedback | Feedback | Sends Mackity's output back into the main filter's input. Near 100% a bandpass self-oscillates and keeps sounding with no input |
 
 ## DSP notes
 
 - **Filter**: ported from ZLowpass2, ZBandpass2 and ZHighpass2. The three share one topology, so the morph blends their numerators over a shared denominator (blended Q). That's equivalent to crossfading the outputs of one filter, so mid-morph settings have no phase cancellation. Each type's clip factor is derived from the knob position the original would need for that cutoff. The originals' cutoff-dependent input trim made the output ~25 dB louder as the filter opened; the output is compensated, so cutoff sweeps hold their level, but the internal clipping still behaves as in the originals. See [Source/dsp/ZMorphFilter.h](Source/dsp/ZMorphFilter.h).
 - **Mackity**: a straight port. The only change is a cap on the lowpass at 0.45× the sample rate, which keeps it stable below 42.6 kHz. See [Source/dsp/MackityStage.h](Source/dsp/MackityStage.h).
+- **Oversampling**: JUCE's linear-phase half-band FIR filters. The LFO and parameter smoothing run at the host rate; filter coefficients are worked out once per host sample and reused for the oversampled ones. The Airwindows trim and clip factor are always worked out at the host rate, so the tone stays the same at every setting and only the aliasing changes. With a 15 kHz tone into Mackity at +30 dB (48 kHz), the loudest alias sits at −10 dB (off), −19 dB (2x), −28 dB (4x) and −60 dB (8x) relative to the tone.
 - The DSP headers in `Source/dsp/` don't use JUCE.
 
 ## Building

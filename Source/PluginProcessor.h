@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 
 #include "Parameters.h"
 #include "dsp/MackityStage.h"
@@ -8,11 +9,16 @@
 #include "dsp/TempoLfo.h"
 #include "dsp/ZMorphFilter.h"
 
-// Signal flow:
-//   input (+ feedback) -> Z morph filter -> Mackity -> post Z morph filter (blended by Post Amount)
-//   -> dry/wet mix -> output. Feedback takes Mackity's output back into the first filter's input.
-// One LFO, tempo-syncable, modulates Cutoff, Morph or Mackity Drive.
-class ZMackityProcessor : public juce::AudioProcessor
+// Signal flow depends on the routing mode (feedback = Mackity output back into the filter input):
+//   Serial:      in (+fb) -> filter 1 -> Mackity -> filter 2 (blended by Amount)
+//   Parallel:    in (+fb) -> filter 1 and filter 2 side by side, balanced and summed -> Mackity
+//   Dirty+Clean: in (+fb) -> filter 1 -> Mackity, plus in -> filter 2 (clean), balanced and summed
+// then dry/wet mix -> output.
+// One LFO, tempo-syncable, modulates Cutoff/Morph of either or both filters, or Mackity Drive.
+// With oversampling on, the audio path above runs at 2x/4x/8x the host rate (linear-phase
+// filters); the dry signal is delayed to match, and the latency is reported to the host.
+// The LFO and parameter smoothing stay at the host rate.
+class ZMackityProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     ZMackityProcessor();
@@ -49,10 +55,14 @@ public:
         std::atomic<float> cutoffHz { 1000.0f };
         std::atomic<float> morph { 0.0f };
         std::atomic<float> mackDriveDb { 0.0f };
+        std::atomic<float> postCutoffHz { 4000.0f };
+        std::atomic<float> postMorph { 0.0f };
         std::atomic<float> lfoValue { 0.0f };
         std::atomic<float> lfoPhase { 0.0f };
         std::atomic<float> lfoHeld { 0.0f };
-        std::atomic<double> sampleRate { 48000.0 };
+        std::atomic<double> sampleRate { 48000.0 };  // host rate
+        std::atomic<double> processRate { 48000.0 }; // rate the audio path runs at
+        std::atomic<int> latencySamples { 0 };
     };
     LiveState live;
 
@@ -82,7 +92,32 @@ private:
         std::atomic<float>* postMorph;
         std::atomic<float>* postPoles;
         std::atomic<float>* feedback;
+        std::atomic<float>* routing;
+        std::atomic<float>* lfoFilter;
+        std::atomic<float>* oversampling;
     } raw;
+
+    // Per-block LFO settings used by processChunk.
+    struct BlockControls
+    {
+        zm::LfoShape shape = zm::LfoShape::Sine;
+        params::LfoTarget target = params::LfoTarget::Cutoff;
+        bool modFilter1 = true, modFilter2 = false;
+        double lfoIncrement = 0.0;
+    };
+
+    void processChunk (juce::AudioBuffer<float>& buffer, int start, int numSamples, const BlockControls& controls);
+    void configureOversampling (int index); // real-time safe: no allocation
+    void handleAsyncUpdate() override;
+
+    std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 3> oversamplers; // 2x, 4x, 8x
+    juce::AudioBuffer<float> work;     // 2 channels, host-rate chunk
+    juce::AudioBuffer<float> dryDelay; // ring buffer aligning dry with the oversampled wet path
+    int dryWritePos = 0, dryDelaySamples = 0;
+    int maxChunk = 512;
+    double baseRate = 48000.0;
+    int activeOversampling = 0, pendingOversampling = 0;
+    double oversamplingFade = 1.0, oversamplingFadeStep = 0.001;
 
     zm::ZMorphFilter filter, postFilter;
     zm::MackityStage mackity;
@@ -96,6 +131,9 @@ private:
     double feedbackSample[2] = { 0.0, 0.0 };
     double feedbackHpState[2] = { 0.0, 0.0 };
     double feedbackHpCoeff = 0.0;
+
+    params::Routing activeRouting = params::Routing::Serial, pendingRouting = params::Routing::Serial;
+    double routingGain = 1.0, routingFadeStep = 0.001;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ZMackityProcessor)
 };

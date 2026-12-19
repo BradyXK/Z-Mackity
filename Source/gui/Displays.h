@@ -29,7 +29,8 @@ public:
         auto strip = bounds.removeFromBottom (34.0f * s).reduced (14.0f * s, 6.0f * s);
         auto plot = bounds.reduced (10.0f * s, 10.0f * s).withTrimmedBottom (14.0f * s);
 
-        const double sr = proc.live.sampleRate.load();
+        const double sr = proc.live.sampleRate.load();      // host rate (sets the Airwindows voicing)
+        const double rate = proc.live.processRate.load();   // oversampled rate the filters run at
         const float setCutoff = proc.apvts.getRawParameterValue (params::cutoff)->load();
         const float setMorph = proc.apvts.getRawParameterValue (params::morph)->load();
         const float stages = proc.apvts.getRawParameterValue (params::poles)->load();
@@ -70,14 +71,21 @@ public:
                         juce::Justification::centredLeft);
         }
 
-        auto curve = [&] (float cutoff, float morph) {
-            const auto c = zm::ZMorphFilter::computeCoeffs (cutoff, morph, sr);
+        // In the parallel modes each filter is drawn at its balance gain; in serial, filter 2 is
+        // drawn as the blend it applies after Mackity.
+        const bool parallelMode = (int) proc.apvts.getRawParameterValue (params::routing)->load() != (int) params::Routing::Serial;
+        const float amountParam = proc.apvts.getRawParameterValue (params::postAmount)->load();
+        const double gain1 = parallelMode ? juce::jmin (1.0f, 2.0f * (1.0f - amountParam)) : 1.0;
+        const double gain2 = juce::jmin (1.0f, 2.0f * amountParam);
+
+        auto curve = [&] (float cutoff, float morph, double gain) {
+            const auto c = zm::ZMorphFilter::computeCoeffs (cutoff, morph, rate, sr);
             juce::Path p;
             const int steps = juce::jmax (64, (int) plot.getWidth() / 2);
             for (int i = 0; i <= steps; ++i)
             {
                 const double hz = 20.0 * std::pow (1000.0, (double) i / steps);
-                const float db = (float) juce::Decibels::gainToDecibels (zm::ZMorphFilter::magnitude (c, stages, hz, sr), -120.0);
+                const float db = (float) juce::Decibels::gainToDecibels (gain * zm::ZMorphFilter::magnitude (c, stages, hz, rate), -120.0);
                 const juce::Point<float> pt { xForHz (hz), yForDb (db) };
                 if (i == 0)
                     p.startNewSubPath (pt);
@@ -94,10 +102,10 @@ public:
         if (modulated)
         {
             g.setColour (colours::text.withAlpha (0.28f));
-            g.strokePath (curve (setCutoff, setMorph), juce::PathStrokeType (1.2f * s));
+            g.strokePath (curve (setCutoff, setMorph, gain1), juce::PathStrokeType (1.2f * s));
         }
 
-        auto live = curve (liveCutoff, liveMorph);
+        auto live = curve (liveCutoff, liveMorph, gain1);
         juce::Path fill (live);
         fill.lineTo (plot.getRight(), plot.getBottom());
         fill.lineTo (plot.getX(), plot.getBottom());
@@ -112,15 +120,15 @@ public:
         const float postAmount = proc.apvts.getRawParameterValue (params::postAmount)->load();
         if (postAmount > 0.0f)
         {
-            const auto pc = zm::ZMorphFilter::computeCoeffs (proc.apvts.getRawParameterValue (params::postCutoff)->load(),
-                                                             proc.apvts.getRawParameterValue (params::postMorph)->load(), sr);
+            const auto pc = zm::ZMorphFilter::computeCoeffs (proc.live.postCutoffHz.load(), proc.live.postMorph.load(), rate, sr);
             const float postStages = proc.apvts.getRawParameterValue (params::postPoles)->load();
             juce::Path post;
             const int steps = juce::jmax (64, (int) plot.getWidth() / 2);
             for (int i = 0; i <= steps; ++i)
             {
                 const double hz = 20.0 * std::pow (1000.0, (double) i / steps);
-                const double m = (1.0 - postAmount) + postAmount * zm::ZMorphFilter::magnitude (pc, postStages, hz, sr);
+                const double h = zm::ZMorphFilter::magnitude (pc, postStages, hz, rate);
+                const double m = parallelMode ? gain2 * h : (1.0 - postAmount) + postAmount * h;
                 const juce::Point<float> pt { xForHz (hz), yForDb ((float) juce::Decibels::gainToDecibels (m, -120.0)) };
                 if (i == 0)
                     post.startNewSubPath (pt);

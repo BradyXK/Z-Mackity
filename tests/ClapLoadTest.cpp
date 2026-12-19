@@ -82,7 +82,7 @@ int main (int argc, char** argv)
         std::printf ("%s %s", i ? "," : "", info.name);
     }
     std::printf ("\n");
-    check (count >= 21, "all 21 plugin parameters exposed");
+    check (count >= 24, "all 24 plugin parameters exposed");
 
     auto* gui = (const clap_plugin_gui*) plugin->get_extension (plugin, CLAP_EXT_GUI);
     check (gui != nullptr && gui->is_api_supported (plugin, CLAP_WINDOW_API_COCOA, false), "GUI extension (Cocoa)");

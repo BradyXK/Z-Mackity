@@ -58,12 +58,60 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
         addAndMakeVisible (b);
     }
 
+    for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
+    {
+        auto& b = lfoFilterButtons[i];
+        b.setButtonText (params::lfoFilterNames[(int) i].toUpperCase());
+        b.setColour (juce::TextButton::buttonOnColourId, colours::lfo);
+        b.onClick = [this, i] {
+            if (auto* param = proc.apvts.getParameter (params::lfoFilter))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) i));
+                param->endChangeGesture();
+            }
+        };
+        addAndMakeVisible (b);
+    }
+
+    for (size_t i = 0; i < oversamplingButtons.size(); ++i)
+    {
+        auto& b = oversamplingButtons[i];
+        b.setButtonText (params::oversamplingNames[(int) i].toUpperCase());
+        b.setColour (juce::TextButton::buttonOnColourId, colours::text);
+        b.onClick = [this, i] {
+            if (auto* param = proc.apvts.getParameter (params::oversampling))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) i));
+                param->endChangeGesture();
+            }
+        };
+        addAndMakeVisible (b);
+    }
+
+    for (size_t i = 0; i < routingButtons.size(); ++i)
+    {
+        auto& b = routingButtons[i];
+        b.setButtonText (params::routingNames[(int) i].toUpperCase());
+        b.setColour (juce::TextButton::buttonOnColourId, colours::post);
+        b.onClick = [this, i] {
+            if (auto* param = proc.apvts.getParameter (params::routing))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) i));
+                param->endChangeGesture();
+            }
+        };
+        addAndMakeVisible (b);
+    }
+
     setResizable (true, true);
     setResizeLimits (baseWidth * 3 / 4, baseHeight * 3 / 4, baseWidth * 2, baseHeight * 2);
     getConstrainer()->setFixedAspectRatio ((double) baseWidth / baseHeight);
     setSize (baseWidth, baseHeight);
 
-    timerCallback();
+    refreshFromParameters();
     startTimerHz (30);
 }
 
@@ -85,8 +133,15 @@ void ZMackityEditor::paint (juce::Graphics& g)
     g.setFont (lnf.font (13.0f));
     g.drawText (juce::CharPointer_UTF8 ("Z-plane morph filter  \xe2\x86\x92  Mackity drive"),
                 juce::Rectangle<float> (184 * s, 12 * s, 400 * s, 34 * s), juce::Justification::centredLeft);
-    g.drawText (juce::String (juce::CharPointer_UTF8 ("Airwindows DSP \xc2\xb7 v")) + JucePlugin_VersionString, juce::Rectangle<float> (640 * s, 12 * s, 296 * s, 34 * s),
-                juce::Justification::centredRight);
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("Airwindows DSP \xc2\xb7 v")) + JucePlugin_VersionString,
+                juce::Rectangle<float> (424 * s, 12 * s, 150 * s, 34 * s), juce::Justification::centredLeft);
+
+    g.setFont (lnf.font (11.0f, true));
+    g.drawText ("OVERSAMPLING", juce::Rectangle<float> (604 * s, 12 * s, 112 * s, 34 * s), juce::Justification::centredRight);
+    const int latency = proc.live.latencySamples.load();
+    g.setFont (lnf.font (10.0f));
+    g.drawText (latency > 0 ? juce::String (latency) + " smp latency" : juce::String ("no latency"),
+                juce::Rectangle<float> (604 * s, 30 * s, 112 * s, 20 * s), juce::Justification::centredRight);
 
     for (const auto& panel : panels)
     {
@@ -107,59 +162,131 @@ void ZMackityEditor::paint (juce::Graphics& g)
     drawRouting (g, routingArea);
 }
 
-// Small signal-flow diagram: FILTER -> MACKITY -> POST, with the feedback loop.
+// Small signal-flow diagram for the current routing mode, with the feedback loop.
 // Blocks and paths light up as they're engaged.
 void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area)
 {
     const float s = scale;
     auto value = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
     const float fb = value (params::feedback);
-    const float post = value (params::postAmount);
+    const float amount = value (params::postAmount);
     const bool mackityOn = value (params::mackOn) > 0.5f;
+    const auto routing = (params::Routing) juce::jlimit (0, 2, (int) value (params::routing));
 
-    const float boxW = area.getWidth() * 0.62f, boxH = 22.0f * s;
-    const float boxX = area.getX() + 6.0f * s;
-    const float gap = (area.getHeight() - 3.0f * boxH) / 2.0f;
-    auto box = [&] (int i) { return juce::Rectangle<float> (boxX, area.getY() + i * (boxH + gap), boxW, boxH); };
-
-    auto arrowDown = [&] (juce::Rectangle<float> from, juce::Rectangle<float> to, juce::Colour c) {
-        g.setColour (c);
-        g.drawArrow ({ from.getCentreX(), from.getBottom() + 1.0f, to.getCentreX(), to.getY() - 1.0f }, 1.5f * s, 7.0f * s, 6.0f * s);
+    // Coordinates below are in base pixels inside the 160 x 116 area.
+    auto at = [&] (float x, float y, float w, float h) {
+        return juce::Rectangle<float> (area.getX() + x * s, area.getY() + y * s, w * s, h * s);
     };
-
-    const auto filterBox = box (0), mackBox = box (1), postBox = box (2);
-    arrowDown (filterBox, mackBox, colours::dim);
-    arrowDown (mackBox, postBox, colours::post.withAlpha (0.25f + 0.75f * post).interpolatedWith (colours::dim, 1.0f - post));
-
-    // Feedback loop on the right: Mackity out -> back up into the filter.
-    const float loopX = boxX + boxW + 22.0f * s;
-    const auto fbColour = fb > 0.0f ? colours::feedback.withAlpha (0.35f + 0.65f * fb) : colours::dim.withAlpha (0.35f);
-    juce::Path loop;
-    loop.startNewSubPath (mackBox.getRight(), mackBox.getCentreY());
-    loop.lineTo (loopX, mackBox.getCentreY());
-    loop.lineTo (loopX, filterBox.getCentreY());
-    g.setColour (fbColour);
-    g.strokePath (loop, juce::PathStrokeType ((fb > 0.0f ? 1.5f + 1.5f * fb : 1.2f) * s));
-    g.drawArrow ({ loopX, filterBox.getCentreY(), filterBox.getRight() + 1.0f, filterBox.getCentreY() },
-                 (fb > 0.0f ? 1.5f + 1.5f * fb : 1.2f) * s, 7.0f * s, 6.0f * s);
-    g.setFont (lnf.font (10.0f, true));
-    g.drawText (juce::String (juce::roundToInt (fb * 100.0f)) + "%",
-                juce::Rectangle<float> (loopX - 16.0f * s, (filterBox.getBottom() + mackBox.getY()) * 0.5f - 7.0f * s, 40.0f * s, 14.0f * s)
-                    .translated (12.0f * s, 0.0f),
-                juce::Justification::centredLeft);
-
+    auto pt = [&] (float x, float y) { return juce::Point<float> (area.getX() + x * s, area.getY() + y * s); };
+    auto arrow = [&] (juce::Point<float> a, juce::Point<float> b, juce::Colour c, float width = 1.5f) {
+        g.setColour (c);
+        g.drawArrow ({ a, b }, width * s, 7.0f * s, 6.0f * s);
+    };
+    auto line = [&] (std::initializer_list<juce::Point<float>> points, juce::Colour c, float width) {
+        juce::Path p;
+        bool first = true;
+        for (auto q : points)
+        {
+            if (first)
+                p.startNewSubPath (q);
+            else
+                p.lineTo (q);
+            first = false;
+        }
+        g.setColour (c);
+        g.strokePath (p, juce::PathStrokeType (width * s));
+    };
     auto drawBox = [&] (juce::Rectangle<float> r, const juce::String& name, juce::Colour c, float level) {
         g.setColour (colours::screen);
         g.fillRoundedRectangle (r, 4.0f * s);
         g.setColour (c.withAlpha (0.2f + 0.8f * level));
         g.drawRoundedRectangle (r, 4.0f * s, 1.3f * s);
         g.setColour (level > 0.0f ? colours::text : colours::dim);
-        g.setFont (lnf.font (11.0f, true));
+        g.setFont (lnf.font (10.5f, true));
         g.drawText (name, r, juce::Justification::centred);
     };
-    drawBox (filterBox, "FILTER", colours::filter, 1.0f);
-    drawBox (mackBox, "MACKITY", colours::mackity, mackityOn ? 1.0f : 0.0f);
-    drawBox (postBox, "POST " + juce::String (juce::roundToInt (post * 100.0f)) + "%", colours::post, post);
+
+    const float fbWidth = fb > 0.0f ? 1.5f + 1.5f * fb : 1.2f;
+    const auto fbColour = fb > 0.0f ? colours::feedback.withAlpha (0.35f + 0.65f * fb) : colours::dim.withAlpha (0.35f);
+    auto fbLabel = [&] (float x, float y) {
+        g.setColour (fbColour);
+        g.setFont (lnf.font (10.0f, true));
+        g.drawText (juce::String (juce::roundToInt (fb * 100.0f)) + "%", at (x, y, 36, 14), juce::Justification::centredLeft);
+    };
+    auto levelColour = [&] (float level) {
+        return colours::post.withAlpha (0.25f + 0.75f * level).interpolatedWith (colours::dim, 1.0f - level);
+    };
+
+    const float gain1 = juce::jmin (1.0f, 2.0f * (1.0f - amount));
+    const float gain2 = juce::jmin (1.0f, 2.0f * amount);
+    const float mackLevel = mackityOn ? 1.0f : 0.0f;
+
+    switch (routing)
+    {
+        case params::Routing::Serial:
+        {
+            const auto f1 = at (4, 0, 100, 22), mk = at (4, 47, 100, 22), f2 = at (4, 94, 100, 22);
+            arrow ({ f1.getCentreX(), f1.getBottom() }, { mk.getCentreX(), mk.getY() }, colours::dim);
+            arrow ({ mk.getCentreX(), mk.getBottom() }, { f2.getCentreX(), f2.getY() }, levelColour (amount));
+            line ({ { mk.getRight(), mk.getCentreY() }, pt (126, 58), pt (126, 11) }, fbColour, fbWidth);
+            arrow (pt (126, 11), { f1.getRight(), f1.getCentreY() }, fbColour, fbWidth);
+            fbLabel (130, 27);
+            drawBox (f1, "FILTER 1", colours::filter, 1.0f);
+            drawBox (mk, "MACKITY", colours::mackity, mackLevel);
+            drawBox (f2, "FILTER 2 " + juce::String (juce::roundToInt (amount * 100.0f)) + "%", colours::post, amount);
+            break;
+        }
+        case params::Routing::Parallel:
+        {
+            // Input bus splits into both filters; feedback joins the bus.
+            const auto f1 = at (0, 16, 66, 22), f2 = at (74, 16, 66, 22), mk = at (20, 62, 100, 22);
+            line ({ pt (33, 4), pt (107, 4) }, colours::dim, 1.5f);
+            arrow (pt (33, 4), { f1.getCentreX(), f1.getY() }, colours::dim);
+            arrow (pt (107, 4), { f2.getCentreX(), f2.getY() }, levelColour (gain2));
+            arrow ({ f1.getCentreX(), f1.getBottom() }, { mk.getX() + 22 * s, mk.getY() }, colours::filter.withAlpha (0.25f + 0.75f * gain1));
+            arrow ({ f2.getCentreX(), f2.getBottom() }, { mk.getRight() - 22 * s, mk.getY() }, levelColour (gain2));
+            line ({ { mk.getRight(), mk.getCentreY() }, pt (152, 73), pt (152, 4) }, fbColour, fbWidth);
+            arrow (pt (152, 4), pt (108, 4), fbColour, fbWidth);
+            fbLabel (126, 88);
+            drawBox (f1, "FILT 1", colours::filter, gain1);
+            drawBox (f2, "FILT 2", colours::post, gain2);
+            drawBox (mk, "MACKITY", colours::mackity, mackLevel);
+            g.setColour (colours::dim);
+            g.setFont (lnf.font (10.0f, true));
+            g.drawText ("SUM", at (52, 42, 36, 14), juce::Justification::centred);
+            break;
+        }
+        case params::Routing::DirtyClean:
+        {
+            // Dirty path on the left (with feedback), clean path on the right, summed at the bottom.
+            const auto f1 = at (14, 16, 64, 22), mk = at (14, 56, 64, 22), f2 = at (88, 16, 64, 22);
+            const auto sum = at (71, 92, 20, 20);
+            line ({ pt (46, 4), pt (120, 4) }, colours::dim, 1.5f);
+            arrow (pt (46, 4), { f1.getCentreX(), f1.getY() }, colours::dim);
+            arrow (pt (120, 4), { f2.getCentreX(), f2.getY() }, levelColour (gain2));
+            arrow ({ f1.getCentreX(), f1.getBottom() }, { mk.getCentreX(), mk.getY() }, colours::dim);
+            line ({ { mk.getCentreX(), mk.getBottom() }, { mk.getCentreX(), sum.getCentreY() } }, colours::mackity.withAlpha (0.25f + 0.75f * gain1), 1.5f);
+            arrow ({ mk.getCentreX(), sum.getCentreY() }, { sum.getX(), sum.getCentreY() }, colours::mackity.withAlpha (0.25f + 0.75f * gain1));
+            line ({ { f2.getCentreX(), f2.getBottom() }, { f2.getCentreX(), sum.getCentreY() } }, levelColour (gain2), 1.5f);
+            arrow ({ f2.getCentreX(), sum.getCentreY() }, { sum.getRight(), sum.getCentreY() }, levelColour (gain2));
+            line ({ { mk.getX(), mk.getCentreY() }, pt (4, 67), pt (4, 27) }, fbColour, fbWidth);
+            arrow (pt (4, 27), { f1.getX(), f1.getCentreY() }, fbColour, fbWidth);
+            fbLabel (0, 76);
+            drawBox (f1, "FILT 1", colours::filter, gain1);
+            drawBox (mk, "MACKITY", colours::mackity, mackLevel * gain1);
+            drawBox (f2, "FILT 2", colours::post, gain2);
+            g.setColour (colours::screen);
+            g.fillEllipse (sum);
+            g.setColour (colours::text);
+            g.drawEllipse (sum, 1.2f * s);
+            g.setFont (lnf.font (13.0f, true));
+            g.drawText ("+", sum, juce::Justification::centred);
+            g.setColour (colours::dim);
+            g.setFont (lnf.font (9.5f, true));
+            g.drawText ("CLEAN", at (100, 42, 44, 12), juce::Justification::centred);
+            break;
+        }
+    }
 }
 
 void ZMackityEditor::resized()
@@ -178,11 +305,16 @@ void ZMackityEditor::resized()
         { R (628, 60, 316, 200), "MACKITY", colours::mackity },
         { R (628, 272, 316, 240), "LFO", colours::lfo },
         { R (628, 524, 316, 100), {}, colours::text },
-        { R (16, 636, 600, 172), "POST FILTER", colours::post },
+        { R (16, 636, 600, 172), "FILTER 2", colours::post },
         { R (628, 636, 316, 172), "FEEDBACK", colours::feedback },
     };
 
-    // Post filter and feedback panels.
+    for (size_t i = 0; i < oversamplingButtons.size(); ++i)
+        place (oversamplingButtons[i], 724 + (float) i * 54, 19, 50, 22);
+
+    // Filter 2 and feedback panels.
+    for (size_t i = 0; i < routingButtons.size(); ++i)
+        place (routingButtons[i], 300 + (float) i * 104, 645, 100, 22);
     place (postAmount, 32, 668, 142, 132);
     place (postCutoff, 174, 668, 142, 132);
     place (postMorph, 316, 668, 142, 132);
@@ -206,12 +338,15 @@ void ZMackityEditor::resized()
     // LFO panel.
     place (lfoSync, 744, 282, 74, 24);
     place (lfoShape, 826, 282, 102, 24);
-    place (lfoDisplay, 644, 314, 284, 56);
-    place (lfoRate, 652, 374, 130, 104);
-    place (lfoDivision, 652, 374, 130, 104);
-    place (lfoDepth, 798, 374, 120, 104);
+    place (lfoDisplay, 644, 312, 284, 42);
+    place (lfoRate, 660, 356, 120, 100);
+    place (lfoDivision, 660, 356, 120, 100);
+    place (lfoDepth, 800, 356, 120, 100);
     for (size_t i = 0; i < targetButtons.size(); ++i)
-        place (targetButtons[i], 644 + (float) i * 96, 482, 92, 22);
+    {
+        place (targetButtons[i], 644 + (float) i * 96, 458, 92, 21);
+        place (lfoFilterButtons[i], 644 + (float) i * 96, 483, 92, 21);
+    }
 
     // Master.
     place (mix, 656, 528, 120, 92);
@@ -251,7 +386,9 @@ void ZMackityEditor::setModulation (Knob& knob, const char* paramId, float liveV
     }
 }
 
-void ZMackityEditor::timerCallback()
+void ZMackityEditor::timerCallback() { refreshFromParameters(); }
+
+void ZMackityEditor::refreshFromParameters()
 {
     const bool sync = proc.apvts.getRawParameterValue (params::lfoSync)->load() > 0.5f;
     lfoRate.setVisible (! sync);
@@ -262,14 +399,40 @@ void ZMackityEditor::timerCallback()
         targetButtons[i].setToggleState ((int) i == target, juce::dontSendNotification);
 
     const bool lfoOn = proc.apvts.getRawParameterValue (params::lfoDepth)->load() > 0.0f;
-    setModulation (cutoff, params::cutoff, proc.live.cutoffHz.load(), lfoOn && target == (int) params::LfoTarget::Cutoff);
-    setModulation (morph, params::morph, proc.live.morph.load(), lfoOn && target == (int) params::LfoTarget::Morph);
+    const int lfoFilter = (int) proc.apvts.getRawParameterValue (params::lfoFilter)->load();
+    const bool onFilter1 = lfoFilter != (int) params::LfoFilter::Filter2;
+    const bool onFilter2 = lfoFilter != (int) params::LfoFilter::Filter1;
+    const bool cutoffTarget = lfoOn && target == (int) params::LfoTarget::Cutoff;
+    const bool morphTarget = lfoOn && target == (int) params::LfoTarget::Morph;
+    setModulation (cutoff, params::cutoff, proc.live.cutoffHz.load(), cutoffTarget && onFilter1);
+    setModulation (morph, params::morph, proc.live.morph.load(), morphTarget && onFilter1);
+    setModulation (postCutoff, params::postCutoff, proc.live.postCutoffHz.load(), cutoffTarget && onFilter2);
+    setModulation (postMorph, params::postMorph, proc.live.postMorph.load(), morphTarget && onFilter2);
+
+    // The filter selector only matters for Cutoff and Morph.
+    const bool filterTarget = target != (int) params::LfoTarget::Drive;
+    for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
+    {
+        lfoFilterButtons[i].setToggleState ((int) i == lfoFilter, juce::dontSendNotification);
+        lfoFilterButtons[i].setAlpha (filterTarget ? 1.0f : 0.4f);
+    }
     setModulation (mackDrive, params::mackDrive, proc.live.mackDriveDb.load(), lfoOn && target == (int) params::LfoTarget::Drive);
 
     const bool mackityOn = proc.apvts.getRawParameterValue (params::mackOn)->load() > 0.5f;
     mackDrive.setAlpha (mackityOn ? 1.0f : 0.45f);
     mackOut.setAlpha (mackityOn ? 1.0f : 0.45f);
 
+    const int oversampling = (int) proc.apvts.getRawParameterValue (params::oversampling)->load();
+    for (size_t i = 0; i < oversamplingButtons.size(); ++i)
+        oversamplingButtons[i].setToggleState ((int) i == oversampling, juce::dontSendNotification);
+    repaint (juce::Rectangle<float> (600 * scale, 10 * scale, 120 * scale, 42 * scale).toNearestInt()); // latency text
+
+    const int routing = (int) proc.apvts.getRawParameterValue (params::routing)->load();
+    for (size_t i = 0; i < routingButtons.size(); ++i)
+        routingButtons[i].setToggleState ((int) i == routing, juce::dontSendNotification);
+    postAmount.label.setText (routing == (int) params::Routing::Serial ? "AMOUNT" : "BALANCE", juce::dontSendNotification);
+
+    // Filter 2 is silent only in serial mode at 0% (in the parallel modes 0% = filter 1 only, too).
     const bool postOn = proc.apvts.getRawParameterValue (params::postAmount)->load() > 0.0f;
     for (auto* k : { &postCutoff, &postMorph, &postPoles })
         k->setAlpha (postOn ? 1.0f : 0.45f);

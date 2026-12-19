@@ -243,6 +243,255 @@ int main (int argc, char** argv)
         check (std::isfinite (ring), "self-oscillation stays finite", db (ring));
     }
 
+    std::printf ("Routing\n");
+    {
+        auto setRouting = [&] (params::Routing r) { setParam (state, params::routing, (float) r); };
+
+        // Parallel band split: filter 1 LP 300 Hz + filter 2 HP 5 kHz at 50% balance.
+        resetAll();
+        setParam (state, params::mackOn, 0.0f);
+        setRouting (params::Routing::Parallel);
+        setParam (state, params::cutoff, 300.0f);
+        setParam (state, params::morph, 0.0f);
+        setParam (state, params::postCutoff, 5000.0f);
+        setParam (state, params::postMorph, 1.0f);
+        setParam (state, params::postPoles, 2.0f);
+        setParam (state, params::postAmount, 0.5f);
+        proc->prepareToPlay (sr, block);
+        const double low = db (runSine (100.0, 0.1f, 100) / (0.1 / std::sqrt (2.0)));
+        const double mid = db (runSine (1500.0, 0.1f, 100) / (0.1 / std::sqrt (2.0)));
+        const double high = db (runSine (12000.0, 0.1f, 100) / (0.1 / std::sqrt (2.0)));
+        check (std::abs (low) < 3.0, "parallel LP+HP: 100 Hz passes (dB)", low);
+        check (std::abs (high) < 3.0, "parallel LP+HP: 12 kHz passes (dB)", high);
+        check (mid < -12.0, "parallel LP+HP: 1.5 kHz gap attenuated (dB)", mid);
+
+        // At balance 0, parallel and dirty+clean sound the same as serial with no filter 2.
+        auto levelFor = [&] (params::Routing r) {
+            resetAll();
+            setRouting (r);
+            setParam (state, params::mackDrive, 18.0f);
+            proc->prepareToPlay (sr, block);
+            return db (runSine (700.0, 0.2f, 100));
+        };
+        const double serial = levelFor (params::Routing::Serial);
+        check (std::abs (levelFor (params::Routing::Parallel) - serial) < 0.1, "parallel at 0% matches serial (dB diff)",
+               levelFor (params::Routing::Parallel) - serial);
+        check (std::abs (levelFor (params::Routing::DirtyClean) - serial) < 0.1, "dirty+clean at 0% matches serial (dB diff)",
+               levelFor (params::Routing::DirtyClean) - serial);
+
+        // Dirty + clean: clean side stays clean even with Mackity driven hard.
+        auto crestFor = [&] (float balance) {
+            resetAll();
+            setRouting (params::Routing::DirtyClean);
+            setParam (state, params::cutoff, 20000.0f);
+            setParam (state, params::postCutoff, 20000.0f);
+            setParam (state, params::mackDrive, 40.0f);
+            setParam (state, params::postAmount, balance);
+            proc->prepareToPlay (sr, block);
+            float peak = 0.0f;
+            const double rms = runSine (200.0, 0.3f, 100, &peak);
+            return peak / rms;
+        };
+        const double cleanCrest = crestFor (1.0f), dirtyCrest = crestFor (0.0f);
+        check (std::abs (cleanCrest - std::sqrt (2.0)) < 0.05, "dirty+clean, clean only: sine shape kept (crest)", cleanCrest);
+        check (dirtyCrest < 1.25, "dirty+clean, dirty only: +40 dB clips (crest)", dirtyCrest);
+
+        // Switching routing mid-stream doesn't click.
+        resetAll();
+        setParam (state, params::postAmount, 0.5f);
+        setParam (state, params::cutoff, 20000.0f);
+        setParam (state, params::postCutoff, 20000.0f);
+        proc->prepareToPlay (sr, block);
+        double maxStep = 0.0, last = 0.0;
+        long n = 0;
+        for (int b = 0; b < 300; ++b)
+        {
+            if (b % 50 == 25)
+                setRouting ((params::Routing) ((b / 50) % 3));
+            for (int i = 0; i < block; ++i, ++n)
+            {
+                const float x = 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 100.0 * (double) n / sr);
+                buffer.setSample (0, i, x);
+                buffer.setSample (1, i, x);
+            }
+            proc->processBlock (buffer, midi);
+            for (int i = 0; i < block; ++i)
+            {
+                const double v = buffer.getSample (0, i);
+                if (b > 10)
+                    maxStep = std::max (maxStep, std::abs (v - last));
+                last = v;
+            }
+        }
+        check (maxStep < 0.02, "routing switches are click-free (max sample step)", maxStep);
+    }
+
+    std::printf ("LFO filter selection\n");
+    {
+        auto spans = [&] (params::LfoFilter which, params::LfoTarget what) {
+            resetAll();
+            setParam (state, params::lfoDepth, 1.0f);
+            setParam (state, params::lfoSync, 0.0f);
+            setParam (state, params::lfoRate, 4.0f);
+            setParam (state, params::lfoTarget, (float) what);
+            setParam (state, params::lfoFilter, (float) which);
+            setParam (state, params::morph, 0.5f);
+            setParam (state, params::postMorph, 0.5f);
+            setParam (state, params::postCutoff, 1000.0f); // same start as filter 1, below the 20 kHz ceiling
+            proc->prepareToPlay (sr, block);
+            float c1lo = 1e9f, c1hi = 0, c2lo = 1e9f, c2hi = 0, m1lo = 1, m1hi = 0, m2lo = 1, m2hi = 0;
+            for (int b = 0; b < 60; ++b)
+            {
+                runBlock();
+                c1lo = std::min (c1lo, proc->live.cutoffHz.load()); c1hi = std::max (c1hi, proc->live.cutoffHz.load());
+                c2lo = std::min (c2lo, proc->live.postCutoffHz.load()); c2hi = std::max (c2hi, proc->live.postCutoffHz.load());
+                m1lo = std::min (m1lo, proc->live.morph.load()); m1hi = std::max (m1hi, proc->live.morph.load());
+                m2lo = std::min (m2lo, proc->live.postMorph.load()); m2hi = std::max (m2hi, proc->live.postMorph.load());
+            }
+            return std::array<double, 4> { c1hi / c1lo, c2hi / c2lo, m1hi - m1lo, m2hi - m2lo };
+        };
+        auto f1 = spans (params::LfoFilter::Filter1, params::LfoTarget::Cutoff);
+        check (f1[0] > 10.0 && f1[1] < 1.01, "Filter 1: only filter 1 cutoff moves (f1 ratio)", f1[0]);
+        auto f2 = spans (params::LfoFilter::Filter2, params::LfoTarget::Cutoff);
+        check (f2[1] > 10.0 && f2[0] < 1.01, "Filter 2: only filter 2 cutoff moves (f2 ratio)", f2[1]);
+        auto both = spans (params::LfoFilter::Both, params::LfoTarget::Cutoff);
+        check (both[0] > 10.0 && std::abs (both[0] - both[1]) < 0.01 * both[0], "Both: cutoffs move by the same ratio", both[1]);
+        auto m2 = spans (params::LfoFilter::Filter2, params::LfoTarget::Morph);
+        check (m2[3] > 0.9 && m2[2] < 0.001, "Filter 2 morph: only filter 2 morph moves (span)", m2[3]);
+        auto mb = spans (params::LfoFilter::Both, params::LfoTarget::Morph);
+        check (mb[2] > 0.9 && std::abs (mb[2] - mb[3]) < 0.001, "Both morph: same span on both filters", mb[3]);
+    }
+
+    std::printf ("Oversampling\n");
+    {
+        auto setOversampling = [&] (int index) {
+            setParam (state, params::oversampling, (float) index);
+            for (int b = 0; b < 4; ++b) // let the fade-out finish so the switch happens
+                runBlock();
+        };
+
+        // Latency per setting.
+        resetAll();
+        int latencies[4] = {};
+        for (int os = 0; os < 4; ++os)
+        {
+            setOversampling (os);
+            latencies[os] = proc->live.latencySamples.load();
+        }
+        std::printf ("       latency (samples @ 48 kHz): off %d, 2x %d, 4x %d, 8x %d\n", latencies[0], latencies[1], latencies[2], latencies[3]);
+        check (latencies[0] == 0 && latencies[1] > 0 && latencies[3] >= latencies[1], "latency is 0 when off, reported when on", latencies[3]);
+
+        // Records the output for a sine, after letting it settle.
+        auto capture = [&] (double hz, float amp, int samples) {
+            std::vector<float> out;
+            long n = 0;
+            const int settleBlocks = 50;
+            for (int b = 0; (int) out.size() < samples; ++b)
+            {
+                for (int i = 0; i < block; ++i, ++n)
+                {
+                    const float x = amp * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * (double) n / sr);
+                    buffer.setSample (0, i, x);
+                    buffer.setSample (1, i, x);
+                }
+                proc->processBlock (buffer, midi);
+                if (b >= settleBlocks)
+                    for (int i = 0; i < block && (int) out.size() < samples; ++i)
+                        out.push_back (buffer.getSample (0, i));
+            }
+            return out;
+        };
+        // Level at one frequency (1 s of audio at 48 kHz gives exact 1 Hz bins).
+        auto levelAt = [&] (const std::vector<float>& x, double hz) {
+            double re = 0.0, im = 0.0;
+            for (size_t n = 0; n < x.size(); ++n)
+            {
+                const double ph = 2.0 * juce::MathConstants<double>::pi * hz * (double) n / sr;
+                re += x[n] * std::cos (ph);
+                im -= x[n] * std::sin (ph);
+            }
+            return db (2.0 * std::sqrt (re * re + im * im) / (double) x.size());
+        };
+
+        // Aliasing: 15 kHz into Mackity at +30 dB. Harmonics at 45/105 kHz fold to 3/9 kHz at 48 kHz.
+        auto aliasFor = [&] (int os) {
+            resetAll();
+            setParam (state, params::cutoff, 20000.0f);
+            setParam (state, params::poles, 1.0f);
+            setParam (state, params::mackDrive, 30.0f);
+            setOversampling (os);
+            const auto out = capture (15000.0, 0.5f, (int) sr);
+            const double fundamental = levelAt (out, 15000.0);
+            return std::max (levelAt (out, 3000.0), levelAt (out, 9000.0)) - fundamental;
+        };
+        const double aliasOff = aliasFor (0), alias2x = aliasFor (1), alias4x = aliasFor (2), alias8x = aliasFor (3);
+        std::printf ("       worst alias vs 15 kHz fundamental: off %.1f dB, 2x %.1f dB, 4x %.1f dB, 8x %.1f dB\n",
+                     aliasOff, alias2x, alias4x, alias8x);
+        check (alias8x < aliasOff - 20.0, "8x cuts aliasing by more than 20 dB", aliasOff - alias8x);
+        check (alias2x < aliasOff - 6.0, "2x cuts aliasing by more than 6 dB", aliasOff - alias2x);
+
+        // Dry stays aligned with the wet path. At 200 Hz the filters' phase is the same at every
+        // setting, while a 49-65 sample misalignment would shift the wet path by 70-100 degrees
+        // and pull a 50% mix down by several dB.
+        auto mixedLevel = [&] (int os) {
+            resetAll();
+            setParam (state, params::mackOn, 0.0f);
+            setParam (state, params::cutoff, 20000.0f);
+            setParam (state, params::poles, 1.0f);
+            setParam (state, params::mix, 0.5f);
+            setOversampling (os);
+            return levelAt (capture (200.0, 0.1f, (int) sr), 200.0);
+        };
+        const double mixedOff = mixedLevel (0);
+        double worstMix = 0.0;
+        for (int os = 1; os < 4; ++os)
+            worstMix = std::max (worstMix, std::abs (mixedLevel (os) - mixedOff));
+        check (worstMix < 0.5, "50% mix at 200 Hz matches across settings (dB, aligned)", worstMix);
+
+        // Dry only (mix 0): output is the input delayed by exactly the reported latency.
+        resetAll();
+        setParam (state, params::mix, 0.0f);
+        setOversampling (3);
+        {
+            const int lat = proc->live.latencySamples.load();
+            std::vector<float> in, out;
+            for (int b = 0; b < 40; ++b)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    const float x = rng.nextFloat() - 0.5f;
+                    buffer.setSample (0, i, x);
+                    buffer.setSample (1, i, x);
+                    in.push_back (x);
+                }
+                proc->processBlock (buffer, midi);
+                for (int i = 0; i < block; ++i)
+                    out.push_back (buffer.getSample (0, i));
+            }
+            double err = 0.0;
+            for (size_t n = (size_t) lat + 10000; n < out.size(); ++n) // after the mix smoothing settles
+                err = std::max (err, (double) std::abs (out[n] - in[n - (size_t) lat]));
+            check (err < 1e-5, "dry path delayed by exactly the reported latency (max error)", err);
+        }
+
+        // Speed: 10 s of audio at 8x, all features on.
+        resetAll();
+        setParam (state, params::routing, (float) params::Routing::Parallel);
+        setParam (state, params::postAmount, 0.5f);
+        setParam (state, params::feedback, 0.5f);
+        setParam (state, params::lfoDepth, 0.5f);
+        setParam (state, params::poles, 4.0f);
+        setParam (state, params::postPoles, 4.0f);
+        setOversampling (3);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const int blocks10s = (int) (10.0 * sr / block);
+        for (int b = 0; b < blocks10s; ++b)
+            runBlock();
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("       8x, everything on: 10 s of stereo audio in %.0f ms (%.1f%% of one core)\n", ms, ms / 100.0);
+        check (ms < 10000.0 * 0.5, "8x runs well under real time", ms / 100.0);
+    }
+
     std::printf ("Random parameter torture\n");
     {
         bool finite = true;
@@ -296,6 +545,32 @@ int main (int argc, char** argv)
             juce::FileOutputStream out (file);
             juce::PNGImageFormat().writeImageToStream (image, out);
             check (out.getStatus().wasOk() && image.getWidth() == w, "wrote " + file.getFullPathName(), w);
+        }
+
+        // One snapshot per routing mode, with a band-split setup so both filters show.
+        setParam (state, params::cutoff, 400.0f);
+        setParam (state, params::morph, 0.0f);
+        setParam (state, params::lfoDepth, 0.3f);
+        setParam (state, params::lfoTarget, (float) params::LfoTarget::Cutoff);
+        setParam (state, params::lfoFilter, (float) params::LfoFilter::Both);
+        setParam (state, params::postCutoff, 4000.0f);
+        setParam (state, params::postMorph, 1.0f);
+        setParam (state, params::postAmount, 0.5f);
+        const char* modeFiles[] = { "snapshot-serial.png", "snapshot-parallel.png", "snapshot-dirtyclean.png" };
+        editor->setSize (960, 820);
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            setParam (state, params::routing, (float) mode);
+            for (int b = 0; b < 10; ++b)
+                runBlock();
+            if (auto* ed = dynamic_cast<ZMackityEditor*> (editor.get()))
+                ed->refreshFromParameters();
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            const auto file = outDir.getChildFile (modeFiles[mode]);
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (image, out);
+            check (out.getStatus().wasOk(), "wrote " + file.getFullPathName(), mode);
         }
         proc->editorBeingDeleted (editor.get());
     }

@@ -65,6 +65,7 @@ target_compile_definitions(ZMackity
 target_link_libraries(ZMackity
     PRIVATE
         juce::juce_audio_utils
+        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -88,6 +89,7 @@ target_compile_definitions(ZMackityHarness PRIVATE
     JucePlugin_VersionString="${PROJECT_VERSION}")
 target_link_libraries(ZMackityHarness PRIVATE
     juce::juce_audio_utils
+    juce::juce_dsp
     juce::juce_recommended_config_flags)
 
 # CLAP load test (macOS): ./build/ZMackityClapTest build/ZMackity_artefacts/Release/CLAP/Z-Mackity.clap

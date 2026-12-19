@@ -59,6 +59,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // Syncs buttons, labels and modulation rings with the parameters (runs on a 30 Hz timer).
+    void refreshFromParameters();
+
 private:
     void timerCallback() override;
     void setModulation (Knob& knob, const char* paramId, float liveValue, bool active);
@@ -81,6 +84,9 @@ private:
     juce::ToggleButton mackOn { "ON" }, lfoSync { "SYNC" };
     juce::ComboBox lfoShape;
     std::array<juce::TextButton, 3> targetButtons;
+    std::array<juce::TextButton, 3> routingButtons;
+    std::array<juce::TextButton, 3> lfoFilterButtons;
+    std::array<juce::TextButton, 4> oversamplingButtons;
 
     juce::AudioProcessorValueTreeState::ButtonAttachment mackOnAttachment, lfoSyncAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAttachment;

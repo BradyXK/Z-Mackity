@@ -61,12 +61,18 @@ public:
         double outputGain = 1.0; // linear
     };
 
-    static ZCoeffs computeCoeffs (double cutoffHz, double morph, double sampleRate)
+    // sampleRate: the rate the filter runs at (higher when oversampling).
+    // voicingRate: the rate the Airwindows trim and clip factor are worked out at. Passing the
+    // host rate here keeps the sound the same at any oversampling factor. Defaults to sampleRate.
+    static ZCoeffs computeCoeffs (double cutoffHz, double morph, double sampleRate, double voicingRate = 0.0)
     {
+        if (voicingRate <= 0.0)
+            voicingRate = sampleRate;
         const auto w = morphWeights (morph);
         ZCoeffs c;
 
         const double fn = std::clamp (cutoffHz / sampleRate, 5.0 / sampleRate, 0.45);
+        const double voicedFn = std::clamp (cutoffHz / voicingRate, 5.0 / voicingRate, 0.45);
         const double reso = w.lp * 0.7071 + w.bp * 0.314 + w.hp * 1.0;
         const double K = std::tan (kPi * fn);
         const double norm = 1.0 / (1.0 + K / reso + K * K);
@@ -82,13 +88,13 @@ public:
         c.b2 = (1.0 - K / reso + K * K) * norm;
 
         // Knob position each original would need for this cutoff, then its clip factor.
-        const double knobLp = std::min (1.0, std::cbrt (std::max (0.0, (fn - 0.00162) * sampleRate / 18930.0)));
-        const double knobBp = std::min (1.0, std::pow (std::max (0.0, (fn - 0.00079) * sampleRate / 14300.0), 0.25));
+        const double knobLp = std::min (1.0, std::cbrt (std::max (0.0, (voicedFn - 0.00162) * voicingRate / 18930.0)));
+        const double knobBp = std::min (1.0, std::pow (std::max (0.0, (voicedFn - 0.00079) * voicingRate / 14300.0), 0.25));
         const double clipLp = 1.212 - (1.0 - knobLp) * 0.496;
         const double clipBp = 1.0 - (1.0 - knobBp) * 0.304;
         c.clipFactor = w.lp * clipLp + w.bp * clipBp + w.hp * 1.0; // ZHighpass2 doesn't use one
 
-        c.trim = 0.1 + 3.712 * fn;
+        c.trim = 0.1 + 3.712 * voicedFn;
         return c;
     }
 
@@ -155,7 +161,13 @@ public:
 
     void process (double& left, double& right, const Params& p)
     {
-        const ZCoeffs c = computeCoeffs (p.cutoffHz, p.morph, sampleRate);
+        process (left, right, p, computeCoeffs (p.cutoffHz, p.morph, sampleRate));
+    }
+
+    // With coefficients worked out by the caller (p.cutoffHz and p.morph are ignored), so
+    // they can be reused across several oversampled samples.
+    void process (double& left, double& right, const Params& p, const ZCoeffs& c)
+    {
         const double stages = std::clamp (p.stages, 1.0, 4.0);
         const double makeup = p.outputGain / (c.trim * stageGain (c.clipFactor, stages));
 

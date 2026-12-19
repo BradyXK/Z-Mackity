@@ -26,6 +26,32 @@ inline constexpr auto postCutoff = "postCutoff";
 inline constexpr auto postMorph = "postMorph";
 inline constexpr auto postPoles = "postPoles";
 inline constexpr auto feedback = "feedback";
+inline constexpr auto routing = "routing";
+inline constexpr auto lfoFilter = "lfoFilter";
+inline constexpr auto oversampling = "oversampling";
+
+// Oversampling choices: index i runs the audio path at 2^i times the host rate.
+inline const juce::StringArray oversamplingNames { "Off", "2x", "4x", "8x" };
+inline constexpr int defaultOversampling = 1; // 2x
+
+// Which filter(s) the LFO moves when its target is Cutoff or Morph.
+enum class LfoFilter
+{
+    Filter1 = 0,
+    Filter2,
+    Both
+};
+
+inline const juce::StringArray lfoFilterNames { "Filter 1", "Filter 2", "Both" };
+
+enum class Routing
+{
+    Serial = 0,
+    Parallel,
+    DirtyClean
+};
+
+inline const juce::StringArray routingNames { "Serial", "Parallel", "Dirty + Clean" };
 
 // Feedback loop gain at 100%. Slightly above 1 so a bandpass can self-oscillate;
 // the soft limiter in the loop keeps it bounded.
