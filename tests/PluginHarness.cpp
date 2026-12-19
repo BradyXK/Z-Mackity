@@ -137,6 +137,18 @@ int main (int argc, char** argv)
             dhi = std::max (dhi, proc->live.mackDriveDb.load());
         }
         check (dhi - dlo > 40.0f, "drive LFO swings +-24 dB (span)", dhi - dlo);
+
+        setParam (state, params::feedback, 0.5f);
+        setParam (state, params::lfoTarget, (float) params::LfoTarget::Feedback);
+        float flo = 1.0f, fhi = 0.0f;
+        for (int b = 0; b < 60; ++b)
+        {
+            runBlock();
+            flo = std::min (flo, proc->live.feedback.load());
+            fhi = std::max (fhi, proc->live.feedback.load());
+        }
+        check (flo < 0.05f && fhi > 0.95f, "feedback LFO at 50% sweeps 0..100% (span)", fhi - flo);
+        setParam (state, params::feedback, 0.0f);
     }
 
     // Runs a sine (or silence) through the plugin and returns output RMS over the second half.
@@ -561,6 +573,11 @@ int main (int argc, char** argv)
         for (int mode = 0; mode < 3; ++mode)
         {
             setParam (state, params::routing, (float) mode);
+            if (mode == 2) // show the Feedback target on the last one
+            {
+                setParam (state, params::lfoTarget, (float) params::LfoTarget::Feedback);
+                setParam (state, params::lfoDepth, 0.6f);
+            }
             for (int b = 0; b < 10; ++b)
                 runBlock();
             if (auto* ed = dynamic_cast<ZMackityEditor*> (editor.get()))

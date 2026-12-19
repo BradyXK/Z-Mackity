@@ -19,7 +19,7 @@ Parallel        in (+fb) ─┬→ Filter 1 ─┐
 Dirty + Clean   in (+fb) → Filter 1 → Mackity ─┐
                 in ──────→ Filter 2 (clean) ───┴→ balance + sum → out
 
-LFO → Cutoff or Morph of Filter 1, Filter 2 or both; or Mackity Drive
+LFO → Cutoff or Morph of Filter 1, Filter 2 or both; Mackity Drive; or Feedback
 ```
 
 ## Controls
@@ -37,8 +37,8 @@ LFO → Cutoff or Morph of Filter 1, Filter 2 or both; or Mackity Drive
 | LFO | Sync | Tempo-synced divisions (4 bars to 1/32 triplet). Phase locks to the host's beat while it plays |
 | | Rate | Division when synced, 0.02–20 Hz when free |
 | | Shape | Sine, Triangle, Saw Up, Saw Down, Square, S&H |
-| | Depth | At 100%: Cutoff ±4 octaves, Morph ±50%, Drive ±24 dB |
-| | Target | Cutoff, Morph or (Mackity) Drive |
+| | Depth | At 100%: Cutoff ±4 octaves, Morph ±50%, Drive ±24 dB, Feedback ±50% |
+| | Target | Cutoff, Morph, (Mackity) Drive or Feedback |
 | | Filter | For Cutoff and Morph: Filter 1, Filter 2, or Both (both move by the same amount from their own settings) |
 | Master | Mix, Output | Dry/wet blend and final level |
 | Header | Oversampling | Off, 2x (default), 4x or 8x. Runs both filters, Mackity and the feedback loop at that multiple of the host rate to cut aliasing. Adds a small latency (at 48 kHz: 49, 61 or 65 samples), reported to the host; the dry signal is delayed to match |

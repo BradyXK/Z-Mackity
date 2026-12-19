@@ -62,15 +62,17 @@ enum class LfoTarget
 {
     Cutoff = 0,
     Morph,
-    Drive
+    Drive,
+    Feedback
 };
 
-inline const juce::StringArray lfoTargetNames { "Cutoff", "Morph", "Drive" };
+inline const juce::StringArray lfoTargetNames { "Cutoff", "Morph", "Drive", "Feedback" };
 
 // LFO ranges at 100% depth.
 inline constexpr double lfoCutoffOctaves = 4.0;
 inline constexpr double lfoMorphRange = 0.5;
 inline constexpr double lfoDriveDb = 24.0;
+inline constexpr double lfoFeedbackRange = 0.5;
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

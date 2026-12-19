@@ -83,7 +83,7 @@ private:
 
     juce::ToggleButton mackOn { "ON" }, lfoSync { "SYNC" };
     juce::ComboBox lfoShape;
-    std::array<juce::TextButton, 3> targetButtons;
+    std::array<juce::TextButton, 4> targetButtons;
     std::array<juce::TextButton, 3> routingButtons;
     std::array<juce::TextButton, 3> lfoFilterButtons;
     std::array<juce::TextButton, 4> oversamplingButtons;

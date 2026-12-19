@@ -168,7 +168,7 @@ void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area
 {
     const float s = scale;
     auto value = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
-    const float fb = value (params::feedback);
+    const float fb = proc.live.feedback.load(); // live, so LFO movement shows
     const float amount = value (params::postAmount);
     const bool mackityOn = value (params::mackOn) > 0.5f;
     const auto routing = (params::Routing) juce::jlimit (0, 2, (int) value (params::routing));
@@ -343,10 +343,9 @@ void ZMackityEditor::resized()
     place (lfoDivision, 660, 356, 120, 100);
     place (lfoDepth, 800, 356, 120, 100);
     for (size_t i = 0; i < targetButtons.size(); ++i)
-    {
-        place (targetButtons[i], 644 + (float) i * 96, 458, 92, 21);
+        place (targetButtons[i], 644 + (float) i * 72, 458, 68, 21);
+    for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
         place (lfoFilterButtons[i], 644 + (float) i * 96, 483, 92, 21);
-    }
 
     // Master.
     place (mix, 656, 528, 120, 92);
@@ -410,13 +409,14 @@ void ZMackityEditor::refreshFromParameters()
     setModulation (postMorph, params::postMorph, proc.live.postMorph.load(), morphTarget && onFilter2);
 
     // The filter selector only matters for Cutoff and Morph.
-    const bool filterTarget = target != (int) params::LfoTarget::Drive;
+    const bool filterTarget = target == (int) params::LfoTarget::Cutoff || target == (int) params::LfoTarget::Morph;
     for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
     {
         lfoFilterButtons[i].setToggleState ((int) i == lfoFilter, juce::dontSendNotification);
         lfoFilterButtons[i].setAlpha (filterTarget ? 1.0f : 0.4f);
     }
     setModulation (mackDrive, params::mackDrive, proc.live.mackDriveDb.load(), lfoOn && target == (int) params::LfoTarget::Drive);
+    setModulation (feedback, params::feedback, proc.live.feedback.load(), lfoOn && target == (int) params::LfoTarget::Feedback);
 
     const bool mackityOn = proc.apvts.getRawParameterValue (params::mackOn)->load() > 0.5f;
     mackDrive.setAlpha (mackityOn ? 1.0f : 0.45f);

@@ -57,6 +57,7 @@ public:
         std::atomic<float> mackDriveDb { 0.0f };
         std::atomic<float> postCutoffHz { 4000.0f };
         std::atomic<float> postMorph { 0.0f };
+        std::atomic<float> feedback { 0.0f };
         std::atomic<float> lfoValue { 0.0f };
         std::atomic<float> lfoPhase { 0.0f };
         std::atomic<float> lfoHeld { 0.0f };

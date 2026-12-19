@@ -138,7 +138,7 @@ void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     smFeedback.setTarget (raw.feedback->load());
 
     const auto shape = (zm::LfoShape) juce::jlimit (0, (int) zm::lfoShapeNames.size() - 1, (int) raw.lfoShape->load());
-    const auto target = (params::LfoTarget) juce::jlimit (0, 2, (int) raw.lfoTarget->load());
+    const auto target = (params::LfoTarget) juce::jlimit (0, params::lfoTargetNames.size() - 1, (int) raw.lfoTarget->load());
     const bool sync = raw.lfoSync->load() > 0.5f;
     const auto lfoFilter = (params::LfoFilter) juce::jlimit (0, 2, (int) raw.lfoFilter->load());
     const bool modFilter1 = lfoFilter != params::LfoFilter::Filter2;
@@ -204,7 +204,7 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     const double rate = baseRate * factor;
 
     double cutoffHz = 1000.0, morph = 0.0, mackDriveDb = 0.0, lfoOut = 0.0;
-    double postCutoffHz = 4000.0, postMorph = 0.0;
+    double postCutoffHz = 4000.0, postMorph = 0.0, feedbackAmount = 0.0;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -217,6 +217,7 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         mackDriveDb = smMackDrive.next();
         postCutoffHz = std::exp (smLogPostCutoff.next());
         postMorph = smPostMorph.next();
+        feedbackAmount = smFeedback.next();
         switch (controls.target)
         {
             case params::LfoTarget::Cutoff:
@@ -233,7 +234,11 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             case params::LfoTarget::Drive:
                 mackDriveDb += mod * params::lfoDriveDb;
                 break;
+            case params::LfoTarget::Feedback:
+                feedbackAmount += mod * params::lfoFeedbackRange;
+                break;
         }
+        feedbackAmount = juce::jlimit (0.0, 1.0, feedbackAmount);
         cutoffHz = juce::jlimit (20.0, 20000.0, cutoffHz);
         morph = juce::jlimit (0.0, 1.0, morph);
         postCutoffHz = juce::jlimit (20.0, 20000.0, postCutoffHz);
@@ -253,7 +258,7 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         const double mackTrim = dbToGain (mackDriveDb);
         const double mackPad = dbToGain (smMackOut.next());
         const double mackOnAmount = smMackOn.next();
-        const double fbGain = smFeedback.next() * params::feedbackMaxGain;
+        const double fbGain = feedbackAmount * params::feedbackMaxGain;
 
         // Balance law for the parallel modes: both paths at full level in the middle.
         const double gain1 = juce::jmin (1.0, 2.0 * (1.0 - amount));
@@ -384,6 +389,7 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     live.morph = (float) morph;
     live.postCutoffHz = (float) postCutoffHz;
     live.postMorph = (float) postMorph;
+    live.feedback = (float) feedbackAmount;
     live.mackDriveDb = (float) mackDriveDb;
     live.lfoValue = (float) lfoOut;
     live.lfoPhase = (float) lfo.getPhase();
