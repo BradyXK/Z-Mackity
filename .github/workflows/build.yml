@@ -6,9 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Superseded pull request runs are cancelled; every push to main gets a full run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -53,6 +54,16 @@ jobs:
           cp -R "build/ZMackity_artefacts/Release/AU/Z-Mackity.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -v aufx Zmk1 Bxkd
+
+      # Checks the release packaging scripts on every push (nothing is uploaded).
+      - name: Check packaging (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/package-macos.sh build 0.0.0-ci dist
+
+      - name: Check packaging (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/package-windows.ps1 -BuildDir build -Version 0.0.0-ci -OutDir dist
 
       - name: Upload GUI screenshots
         if: always()

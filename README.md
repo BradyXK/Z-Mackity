@@ -8,6 +8,16 @@ By BradyXK Designs.
 
 ![Z-Mackity](docs/screenshot.png)
 
+## Download
+
+Prebuilt plugins for macOS (Apple Silicon + Intel) and Windows are on the [Releases page](https://github.com/BradyXK/Z-Mackity/releases). Each zip has an `INSTALL.txt`.
+
+The macOS builds aren't signed with a paid Apple Developer ID, so after unzipping you need to clear the download quarantine flag before your DAW will load them:
+
+```bash
+xattr -dr com.apple.quarantine ~/Downloads/Z-Mackity-*-macOS
+```
+
 ## Signal flow
 
 Three routing modes. Feedback always comes from Mackity's output, through a 30 Hz highpass and soft limiter.
@@ -77,6 +87,17 @@ cmake --build build -j
 Builds are copied to `~/Library/Audio/Plug-Ins/{CLAP,Components,VST3}` automatically. Add `-DZMACKITY_COPY_PLUGINS=OFF` to skip that.
 
 GitHub Actions builds and tests every push on macOS and Windows. See [.github/workflows/build.yml](.github/workflows/build.yml).
+
+### Releasing
+
+Bump `VERSION` in `project(ZMackity ...)` in `CMakeLists.txt`, commit, then push a matching tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+[.github/workflows/release.yml](.github/workflows/release.yml) builds a universal macOS binary and a Windows binary, runs the tests, packages each with [scripts/package-macos.sh](scripts/package-macos.sh) / [scripts/package-windows.ps1](scripts/package-windows.ps1) and publishes a GitHub release with both zips. The release fails if the tag doesn't match the CMake version.
 
 ## Tests
 

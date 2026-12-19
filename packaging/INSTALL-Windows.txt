@@ -1,0 +1,34 @@
+Z-Mackity @VERSION@ for Windows (64-bit)
+by BradyXK Designs - https://github.com/BradyXK/Z-Mackity
+
+
+1. COPY THE PLUGINS
+
+Copy the formats you use into the standard plugin folders (Windows asks
+for administrator permission for these folders):
+
+    VST3\Z-Mackity.vst3   ->  C:\Program Files\Common Files\VST3\
+    CLAP\Z-Mackity.clap   ->  C:\Program Files\Common Files\CLAP\
+
+Z-Mackity.vst3 is a folder: copy the whole folder.
+Create the CLAP folder if it doesn't exist.
+
+Standalone\Z-Mackity.exe runs without a DAW. Windows may show a
+"Windows protected your PC" warning because it isn't code-signed:
+click "More info", then "Run anyway".
+
+
+2. RESCAN IN YOUR DAW
+
+Restart your DAW or rescan plugins. Z-Mackity is listed under
+"BradyXK Designs".
+
+
+UPDATING: close your DAW, then repeat step 1 (replace the old files).
+
+UNINSTALLING: delete the files from the plugin folders above. Your
+presets are in %APPDATA%\BradyXK Designs\Z-Mackity\Presets\.
+
+
+Z-Mackity is free software under the GNU AGPLv3 (see LICENSE). Source:
+https://github.com/BradyXK/Z-Mackity
