@@ -1,0 +1,53 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace params
+{
+// Parameter IDs. Changing one breaks saved sessions, so add new ones instead.
+inline constexpr auto cutoff = "cutoff";
+inline constexpr auto morph = "morph";
+inline constexpr auto poles = "poles";
+inline constexpr auto filterDrive = "filterDrive";
+inline constexpr auto filterLevel = "filterLevel";
+inline constexpr auto mackOn = "mackOn";
+inline constexpr auto mackDrive = "mackDrive";
+inline constexpr auto mackOut = "mackOut";
+inline constexpr auto mix = "mix";
+inline constexpr auto output = "output";
+inline constexpr auto lfoSync = "lfoSync";
+inline constexpr auto lfoRate = "lfoRate";
+inline constexpr auto lfoDivision = "lfoDivision";
+inline constexpr auto lfoShape = "lfoShape";
+inline constexpr auto lfoDepth = "lfoDepth";
+inline constexpr auto lfoTarget = "lfoTarget";
+inline constexpr auto postAmount = "postAmount";
+inline constexpr auto postCutoff = "postCutoff";
+inline constexpr auto postMorph = "postMorph";
+inline constexpr auto postPoles = "postPoles";
+inline constexpr auto feedback = "feedback";
+
+// Feedback loop gain at 100%. Slightly above 1 so a bandpass can self-oscillate;
+// the soft limiter in the loop keeps it bounded.
+inline constexpr double feedbackMaxGain = 1.1;
+inline constexpr double feedbackHighpassHz = 30.0;
+
+enum class LfoTarget
+{
+    Cutoff = 0,
+    Morph,
+    Drive
+};
+
+inline const juce::StringArray lfoTargetNames { "Cutoff", "Morph", "Drive" };
+
+// LFO ranges at 100% depth.
+inline constexpr double lfoCutoffOctaves = 4.0;
+inline constexpr double lfoMorphRange = 0.5;
+inline constexpr double lfoDriveDb = 24.0;
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+juce::String formatHz (float hz);
+juce::String formatMorph (float morph);
+} // namespace params
