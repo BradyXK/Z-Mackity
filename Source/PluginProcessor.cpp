@@ -411,7 +411,10 @@ void ZMackityProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            presets.stateRestored();
+        }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

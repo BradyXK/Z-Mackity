@@ -53,6 +53,7 @@ clap_juce_extensions_plugin(TARGET ZMackity
 target_sources(ZMackity
     PRIVATE
         Source/Parameters.cpp
+        Source/PresetManager.cpp
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp)
 
@@ -80,6 +81,7 @@ juce_add_console_app(ZMackityHarness PRODUCT_NAME "ZMackityHarness")
 target_sources(ZMackityHarness PRIVATE
     tests/PluginHarness.cpp
     Source/Parameters.cpp
+    Source/PresetManager.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 target_compile_definitions(ZMackityHarness PRIVATE

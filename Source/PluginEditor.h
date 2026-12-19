@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "gui/Displays.h"
 #include "gui/LookAndFeel.h"
+#include "gui/PresetBar.h"
 
 // A rotary knob with its name above and value below, bound to one parameter.
 class Knob : public juce::Component
@@ -87,6 +88,9 @@ private:
     std::array<juce::TextButton, 3> routingButtons;
     std::array<juce::TextButton, 3> lfoFilterButtons;
     std::array<juce::TextButton, 4> oversamplingButtons;
+
+    ui::Dialog dialog;
+    ui::PresetBar presetBar;
 
     juce::AudioProcessorValueTreeState::ButtonAttachment mackOnAttachment, lfoSyncAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAttachment;

@@ -24,6 +24,7 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
       postMorph (p.apvts, params::postMorph, "Morph", colours::post),
       postPoles (p.apvts, params::postPoles, "Poles", colours::post),
       feedback (p.apvts, params::feedback, "Feedback", colours::feedback),
+      presetBar (p.presets, dialog),
       mackOnAttachment (p.apvts, params::mackOn, mackOn),
       lfoSyncAttachment (p.apvts, params::lfoSync, lfoSync)
 {
@@ -106,6 +107,9 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
         addAndMakeVisible (b);
     }
 
+    addAndMakeVisible (presetBar);
+    addChildComponent (dialog); // added last so it sits on top
+
     setResizable (true, true);
     setResizeLimits (baseWidth * 3 / 4, baseHeight * 3 / 4, baseWidth * 2, baseHeight * 2);
     getConstrainer()->setFixedAspectRatio ((double) baseWidth / baseHeight);
@@ -127,14 +131,12 @@ void ZMackityEditor::paint (juce::Graphics& g)
 
     const float s = scale;
     g.setColour (colours::text);
-    g.setFont (lnf.font (26.0f, true));
-    g.drawText ("Z-MACKITY", juce::Rectangle<float> (24 * s, 12 * s, 200 * s, 34 * s), juce::Justification::centredLeft);
+    g.setFont (lnf.font (24.0f, true));
+    g.drawText ("Z-MACKITY", juce::Rectangle<float> (24 * s, 6 * s, 220 * s, 30 * s), juce::Justification::centredLeft);
     g.setColour (colours::dim);
-    g.setFont (lnf.font (13.0f));
-    g.drawText (juce::CharPointer_UTF8 ("Z-plane morph filter  \xe2\x86\x92  Mackity drive"),
-                juce::Rectangle<float> (184 * s, 12 * s, 400 * s, 34 * s), juce::Justification::centredLeft);
-    g.drawText (juce::String (juce::CharPointer_UTF8 ("Airwindows DSP \xc2\xb7 v")) + JucePlugin_VersionString,
-                juce::Rectangle<float> (424 * s, 12 * s, 150 * s, 34 * s), juce::Justification::centredLeft);
+    g.setFont (lnf.font (10.5f));
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("BradyXK Designs \xc2\xb7 Airwindows DSP \xc2\xb7 v")) + JucePlugin_VersionString,
+                juce::Rectangle<float> (25 * s, 34 * s, 240 * s, 16 * s), juce::Justification::centredLeft);
 
     g.setFont (lnf.font (11.0f, true));
     g.drawText ("OVERSAMPLING", juce::Rectangle<float> (604 * s, 12 * s, 112 * s, 34 * s), juce::Justification::centredRight);
@@ -311,6 +313,8 @@ void ZMackityEditor::resized()
 
     for (size_t i = 0; i < oversamplingButtons.size(); ++i)
         place (oversamplingButtons[i], 724 + (float) i * 54, 19, 50, 22);
+    place (presetBar, 268, 18, 324, 24);
+    dialog.setBounds (getLocalBounds());
 
     // Filter 2 and feedback panels.
     for (size_t i = 0; i < routingButtons.size(); ++i)
@@ -421,6 +425,8 @@ void ZMackityEditor::refreshFromParameters()
     const bool mackityOn = proc.apvts.getRawParameterValue (params::mackOn)->load() > 0.5f;
     mackDrive.setAlpha (mackityOn ? 1.0f : 0.45f);
     mackOut.setAlpha (mackityOn ? 1.0f : 0.45f);
+
+    presetBar.refresh();
 
     const int oversampling = (int) proc.apvts.getRawParameterValue (params::oversampling)->load();
     for (size_t i = 0; i < oversamplingButtons.size(); ++i)

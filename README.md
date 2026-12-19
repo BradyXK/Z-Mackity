@@ -47,6 +47,17 @@ LFO → Cutoff or Morph of Filter 1, Filter 2 or both; Mackity Drive; or Feedbac
 | | Cutoff, Morph, Poles | Same as Filter 1, set independently |
 | Feedback | Feedback | Sends Mackity's output back into the main filter's input. Near 100% a bandpass self-oscillates and keeps sounding with no input |
 
+## Presets
+
+The bar at the top saves and recalls named presets: **<** / **>** step through them, clicking the name opens the preset menu (Default, your presets, Save As…, Delete, Open Presets Folder) and **SAVE** saves over the current preset, or asks for a name if it hasn't been saved yet. A `*` after the name means there are unsaved changes.
+
+Presets are XML files (`.zmpreset`) in:
+
+- macOS: `~/Library/Audio/Presets/BradyXK Designs/Z-Mackity/`
+- Windows: `%APPDATA%\BradyXK Designs\Z-Mackity\Presets\`
+
+They hold every setting except Oversampling, so loading a preset never changes latency. Settings missing from a preset file (for example one saved by an older version) load as their defaults. DAW sessions remember which preset was loaded.
+
 ## DSP notes
 
 - **Filter**: ported from ZLowpass2, ZBandpass2 and ZHighpass2. The three share one topology, so the morph blends their numerators over a shared denominator (blended Q). That's equivalent to crossfading the outputs of one filter, so mid-morph settings have no phase cancellation. Each type's clip factor is derived from the knob position the original would need for that cutoff. The originals' cutoff-dependent input trim made the output ~25 dB louder as the filter opened; the output is compensated, so cutoff sweeps hold their level, but the internal clipping still behaves as in the originals. See [Source/dsp/ZMorphFilter.h](Source/dsp/ZMorphFilter.h).

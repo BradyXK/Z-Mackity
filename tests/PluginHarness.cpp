@@ -504,6 +504,77 @@ int main (int argc, char** argv)
         check (ms < 10000.0 * 0.5, "8x runs well under real time", ms / 100.0);
     }
 
+    std::printf ("Presets\n");
+    {
+        resetAll();
+        auto& pm = proc->presets;
+        const auto folder = outDir.getChildFile ("test-presets"); // never the user's real folder
+        folder.deleteRecursively();
+        pm.setFolder (folder);
+        auto value = [&] (const char* id) { return state.getRawParameterValue (id)->load(); };
+
+        pm.loadDefault();
+        check (! pm.isModified() && pm.getCurrentName() == "Default", "starts at Default, unmodified", 0);
+
+        setParam (state, params::cutoff, 2500.0f);
+        setParam (state, params::morph, 0.7f);
+        setParam (state, params::routing, (float) params::Routing::Parallel);
+        setParam (state, params::lfoTarget, (float) params::LfoTarget::Feedback);
+        setParam (state, params::oversampling, 3.0f);
+        check (pm.isModified(), "changing a setting marks the preset modified", 0);
+
+        check (pm.savePreset ("Bass/Grind: 1"), "save a preset (name has illegal characters)", 0);
+        const auto names = pm.getPresetNames();
+        check (names.size() == 1 && ! names[0].containsAnyOf ("/:"), "saved with a safe file name: " + names[0], names.size());
+        check (pm.getCurrentName() == names[0] && ! pm.isModified(), "current preset is the saved one, unmodified", 0);
+
+        setParam (state, params::cutoff, 300.0f);
+        setParam (state, params::morph, 0.0f);
+        setParam (state, params::routing, 0.0f);
+        setParam (state, params::oversampling, 0.0f);
+        check (pm.loadPreset (names[0]), "load it back", 0);
+        check (std::abs (value (params::cutoff) - 2500.0f) < 1.0f && std::abs (value (params::morph) - 0.7f) < 0.002f
+                   && (int) value (params::routing) == (int) params::Routing::Parallel
+                   && (int) value (params::lfoTarget) == (int) params::LfoTarget::Feedback,
+               "all settings restored", value (params::cutoff));
+        check ((int) value (params::oversampling) == 0, "oversampling left alone by presets", value (params::oversampling));
+        check (! pm.isModified(), "unmodified right after loading", 0);
+
+        pm.savePreset ("Another");
+        pm.loadPreset ("Another");
+        pm.loadNext();
+        const bool nextOk = pm.getCurrentName() == names[0];
+        pm.loadNext();
+        const bool wrapOk = pm.getCurrentName() == "Another";
+        pm.loadPrevious();
+        check (nextOk && wrapOk && pm.getCurrentName() == names[0], "next / previous step through and wrap", 0);
+
+        // A preset missing settings (e.g. from another version): missing ones go to defaults.
+        folder.getChildFile ("Partial.zmpreset")
+            .replaceWithText ("<ZMackityPreset version=\"1\"><PARAM id=\"cutoff\" value=\"500\"/></ZMackityPreset>");
+        setParam (state, params::morph, 0.9f);
+        pm.loadPreset ("Partial");
+        check (std::abs (value (params::cutoff) - 500.0f) < 1.0f && value (params::morph) == 0.0f,
+               "partial preset: given values set, missing ones default", value (params::morph));
+        check (! pm.loadPreset ("Does Not Exist") && pm.getCurrentName() == "Partial", "missing preset fails safely", 0);
+
+        // Session save/restore keeps the preset name and the settings.
+        pm.loadPreset ("Another");
+        juce::MemoryBlock session;
+        proc->getStateInformation (session);
+        std::unique_ptr<ZMackityProcessor> restored (dynamic_cast<ZMackityProcessor*> (createPluginFilter()));
+        restored->setStateInformation (session.getData(), (int) session.getSize());
+        check (restored->presets.getCurrentName() == "Another" && ! restored->presets.isModified()
+                   && std::abs (restored->apvts.getRawParameterValue (params::cutoff)->load() - value (params::cutoff)) < 0.01f,
+               "DAW session restores preset name and settings", 0);
+
+        check (pm.deletePreset ("Another") && ! pm.presetExists ("Another") && pm.getCurrentName().isEmpty(),
+               "delete current preset: file gone, settings kept as Untitled", 0);
+        check (! pm.savePreset ("Default") && ! pm.savePreset ("   "), "can't save over Default or with an empty name", 0);
+        folder.deleteRecursively();
+        resetAll();
+    }
+
     std::printf ("Random parameter torture\n");
     {
         bool finite = true;
@@ -589,6 +660,19 @@ int main (int argc, char** argv)
             juce::PNGImageFormat().writeImageToStream (image, out);
             check (out.getStatus().wasOk(), "wrote " + file.getFullPathName(), mode);
         }
+        // The save dialog, drawn inside the window.
+        for (auto* child : editor->getChildren())
+            if (auto* dialog = dynamic_cast<ui::Dialog*> (child))
+            {
+                dialog->show ("Save preset", "Name for this preset:", true, "Acid Wobble", "Save", [] (bool, juce::String) {});
+                auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+                const auto file = outDir.getChildFile ("snapshot-save-dialog.png");
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                juce::PNGImageFormat().writeImageToStream (image, out);
+                check (out.getStatus().wasOk(), "wrote " + file.getFullPathName(), 0);
+                dialog->setVisible (false);
+            }
         proc->editorBeingDeleted (editor.get());
     }
 

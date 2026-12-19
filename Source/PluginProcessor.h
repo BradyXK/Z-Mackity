@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "Parameters.h"
+#include "PresetManager.h"
 #include "dsp/MackityStage.h"
 #include "dsp/Smoother.h"
 #include "dsp/TempoLfo.h"
@@ -48,6 +49,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    PresetManager presets { apvts };
 
     // Live values for the GUI, written once per block by the audio thread.
     struct LiveState
