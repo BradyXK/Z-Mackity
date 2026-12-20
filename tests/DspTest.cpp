@@ -1,6 +1,8 @@
 // Offline checks for the Z-Mackity DSP. No JUCE needed.
 // Build: cmake target ZMackityDspTest. Exit code is non-zero on any failure.
 
+#include <cstdlib>
+#include <string>
 #include "../Source/dsp/MackityStage.h"
 #include "../Source/dsp/TempoLfo.h"
 #include "../Source/dsp/ZMorphFilter.h"
@@ -17,7 +19,11 @@ void check (bool ok, const char* what, double value)
 {
     std::printf ("  [%s] %-58s %10.2f\n", ok ? " ok " : "FAIL", what, value);
     if (! ok)
+    {
         ++failures;
+        if (const char* gha = std::getenv ("GITHUB_ACTIONS"); gha != nullptr && std::string (gha) == "true")
+            std::printf ("::error title=DSP test::%s (value %g)\n", what, value); // shows on the run page
+    }
 }
 
 double toDb (double x) { return 20.0 * std::log10 (std::max (x, 1e-12)); }

@@ -20,7 +20,12 @@ void check (bool ok, const juce::String& what, double value)
 {
     std::printf ("  [%s] %-56s %10.3f\n", ok ? " ok " : "FAIL", what.toRawUTF8(), value);
     if (! ok)
+    {
         ++failures;
+        // On GitHub Actions, also report it as an annotation so it shows on the run page.
+        if (juce::SystemStats::getEnvironmentVariable ("GITHUB_ACTIONS", {}) == "true")
+            std::printf ("::error title=Plugin harness::%s (value %g)\n", what.toRawUTF8(), value);
+    }
 }
 
 struct FakeHost : juce::AudioPlayHead
