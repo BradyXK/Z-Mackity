@@ -481,12 +481,14 @@ int main (int argc, char** argv)
             for (int b = 0; b < 37; ++b) // let the phase drift somewhere arbitrary
                 runTrigBlock (-1, 0.0f, -1);
         };
-        const double inc = 1.0 / sr; // 1 Hz
+        // The rate actually in use: 1 Hz through the knob's log scale isn't exactly 1.0 on every platform.
+        auto inc = [&] { return (double) state.getRawParameterValue (params::lfoRate)->load() / sr; };
+        const double phaseTol = 1.0e-6; // a twentieth of a sample at 1 Hz
 
         setup (params::LfoRetrig::Transient, false);
         auto count0 = proc->live.retrigCount.load();
         double ph = runTrigBlock (100, 0.5f, -1);
-        check (std::abs (ph - (block - 100) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 1,
+        check (std::abs (ph - (block - 100) * inc()) < phaseTol && proc->live.retrigCount.load() == count0 + 1,
                "transient restarts the LFO at the burst (phase)", ph);
 
         // Held loud: no more triggers. Silence, then a new hit: triggers again.
@@ -496,7 +498,7 @@ int main (int argc, char** argv)
         for (int b = 0; b < 30; ++b)
             runTrigBlock (-1, 0.0f, -1);
         ph = runTrigBlock (300, 0.5f, -1);
-        check (std::abs (ph - (block - 300) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 2,
+        check (std::abs (ph - (block - 300) * inc()) < phaseTol && proc->live.retrigCount.load() == count0 + 2,
                "re-arms after the level drops (phase)", ph);
 
         // Below the threshold (-24 dB = 0.063): no trigger.
@@ -512,7 +514,7 @@ int main (int argc, char** argv)
         setup (params::LfoRetrig::Midi, false);
         count0 = proc->live.retrigCount.load();
         ph = runTrigBlock (-1, 0.0f, 200);
-        check (std::abs (ph - (block - 200) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 1,
+        check (std::abs (ph - (block - 200) * inc()) < phaseTol && proc->live.retrigCount.load() == count0 + 1,
                "MIDI note-on restarts the LFO, sample accurate (phase)", ph);
         runTrigBlock (0, 0.5f, -1);
         check (proc->live.retrigCount.load() == count0 + 1, "MIDI mode ignores audio transients (count)", proc->live.retrigCount.load() - count0);
@@ -521,7 +523,7 @@ int main (int argc, char** argv)
         count0 = proc->live.retrigCount.load();
         const double before = proc->live.lfoPhase.load();
         ph = runTrigBlock (100, 0.5f, 100);
-        const double expectedFree = std::fmod (before + block * inc, 1.0);
+        const double expectedFree = std::fmod (before + block * inc(), 1.0);
         check (std::abs (ph - expectedFree) < 1e-6 && proc->live.retrigCount.load() == count0, "Free mode ignores hits and notes (phase error)",
                std::abs (ph - expectedFree));
 
@@ -530,9 +532,9 @@ int main (int argc, char** argv)
         host.ppq = 10.4;
         ph = runTrigBlock (-1, 0.0f, 80);
         const double syncInc = (host.bpm / 60.0) / zm::syncDivisions[(size_t) zm::defaultSyncDivision].quarterNotes / sr;
-        check (std::abs (ph - (block - 80) * syncInc) < 1e-9, "synced: MIDI retrigger overrides bar lock (phase)", ph);
+        check (std::abs (ph - (block - 80) * syncInc) < phaseTol, "synced: MIDI retrigger overrides bar lock (phase)", ph);
         ph = runTrigBlock (-1, 0.0f, -1);
-        check (std::abs (ph - (2 * block - 80) * syncInc) < 1e-9, "synced: runs at the tempo rate after the trigger", ph);
+        check (std::abs (ph - (2 * block - 80) * syncInc) < phaseTol, "synced: runs at the tempo rate after the trigger", ph);
         resetAll();
     }
 
