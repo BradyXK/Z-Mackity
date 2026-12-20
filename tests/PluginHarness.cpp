@@ -6,6 +6,7 @@
 
 #include "../Source/PluginEditor.h"
 #include "../Source/PluginProcessor.h"
+#include "../Source/dsp/FeedbackPredictor.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -253,6 +254,80 @@ int main (int argc, char** argv)
         const double ring = runSine (0.0, 0.0f, 200);
         std::printf ("       bandpass 100%% feedback, 2 s after input stops: %.1f dB RMS\n", db (ring));
         check (std::isfinite (ring), "self-oscillation stays finite", db (ring));
+        check (db (ring) > -40.0, "bandpass at 100% feedback self-oscillates (dB RMS)", db (ring));
+
+        // Drive and level don't move the self-oscillation point: with a click in and silence after,
+        // 75% feedback dies away for every filter type at every drive setting.
+        double worstTail = -200.0;
+        for (float morphValue : { 0.0f, 0.5f, 1.0f })
+            for (float mackDb : { 0.0f, 12.0f, 40.0f })
+                for (float filterDb : { -24.0f, 0.0f, 24.0f })
+                {
+                    resetAll();
+                    setParam (state, params::feedback, 0.75f);
+                    setParam (state, params::morph, morphValue);
+                    setParam (state, params::mackDrive, mackDb);
+                    setParam (state, params::filterDrive, filterDb);
+                    setParam (state, params::mix, 1.0f);
+                    proc->prepareToPlay (sr, block);
+                    runSine (1000.0, 0.5f, 2);
+                    runSine (0.0, 0.0f, 100);
+                    worstTail = std::max (worstTail, db (runSine (0.0, 0.0f, 100)));
+                }
+        check (worstTail < -80.0, "75% feedback, any drive (0..+40 dB) / filter type: dies away (dB RMS)", worstTail);
+
+        // The GUI's self-oscillation prediction matches the audio: a little below the predicted
+        // onset a click dies away, a little above it the loop keeps ringing.
+        struct Case { float morph, cutoff; params::Routing routing; };
+        int predictionMisses = 0, predictionCases = 0;
+        for (const auto& c : { Case { 0.0f, 1000.0f, params::Routing::Serial }, Case { 0.5f, 300.0f, params::Routing::Serial },
+                               Case { 0.5f, 1000.0f, params::Routing::Serial }, Case { 1.0f, 1000.0f, params::Routing::Serial },
+                               Case { 1.0f, 5000.0f, params::Routing::Serial }, Case { 0.5f, 2000.0f, params::Routing::DirtyClean },
+                               Case { 0.5f, 1000.0f, params::Routing::Parallel }, Case { 0.0f, 300.0f, params::Routing::Parallel },
+                               Case { 1.0f, 3000.0f, params::Routing::Parallel } })
+        {
+            resetAll();
+            setParam (state, params::morph, c.morph);
+            setParam (state, params::cutoff, c.cutoff);
+            setParam (state, params::routing, (float) c.routing);
+            setParam (state, params::postAmount, 0.5f);
+            setParam (state, params::postMorph, 0.5f);
+            setParam (state, params::postCutoff, 1000.0f);
+            proc->prepareToPlay (sr, block);
+            const double rate = proc->live.processRate.load();
+            zm::LoopFilter f1, f2;
+            f1.coeffs = zm::ZMorphFilter::computeCoeffs (c.cutoff, c.morph, rate, sr);
+            f2.coeffs = zm::ZMorphFilter::computeCoeffs (1000.0, 0.5, rate, sr);
+            f1.stages = f2.stages = 2.0;
+            f2.stages = 1.0;
+            f2.gain = c.routing == params::Routing::Parallel ? 1.0 : 0.0;
+            const double pscale = c.routing == params::Routing::Parallel ? zm::FeedbackPredictor::parallelNormalisation (f1, f2, rate) : 1.0;
+            const double onset = zm::FeedbackPredictor::onset (f1, f2, 1.0, params::feedbackMaxGain * pscale, params::feedbackHighpassHz, rate);
+
+            auto tail = [&] (double fbAmount) {
+                resetAll();
+                setParam (state, params::morph, c.morph);
+                setParam (state, params::cutoff, c.cutoff);
+                setParam (state, params::routing, (float) c.routing);
+                setParam (state, params::postAmount, 0.5f);
+                setParam (state, params::postMorph, 0.5f);
+                setParam (state, params::postCutoff, 1000.0f);
+                setParam (state, params::feedback, (float) fbAmount);
+                proc->prepareToPlay (sr, block);
+                runSine (c.cutoff, 0.3f, 2);
+                runSine (0.0, 0.0f, 150);
+                return db (runSine (0.0, 0.0f, 100));
+            };
+            const double below = onset - 0.06 > 0.0 ? tail (onset - 0.06) : -200.0;
+            const double above = onset + 0.04 <= 1.0 ? tail (onset + 0.04) : 0.0;
+            const bool ok = below < -60.0 && above > -60.0;
+            ++predictionCases;
+            if (! ok)
+                ++predictionMisses;
+            std::printf ("       %-11s morph %.1f %5.0f Hz: onset %3.0f%%, -6%% %7.1f dB, +4%% %7.1f dB%s\n",
+                         params::routingNames[(int) c.routing].toRawUTF8(), c.morph, c.cutoff, onset * 100.0, below, above, ok ? "" : "  <- miss");
+        }
+        check (predictionMisses == 0, "predicted self-oscillation onset matches audio (misses)", predictionMisses);
     }
 
     std::printf ("Routing\n");
@@ -372,6 +447,162 @@ int main (int argc, char** argv)
         check (m2[3] > 0.9 && m2[2] < 0.001, "Filter 2 morph: only filter 2 morph moves (span)", m2[3]);
         auto mb = spans (params::LfoFilter::Both, params::LfoTarget::Morph);
         check (mb[2] > 0.9 && std::abs (mb[2] - mb[3]) < 0.001, "Both morph: same span on both filters", mb[3]);
+    }
+
+    std::printf ("LFO retrigger\n");
+    {
+        // Runs one block of silence with an optional burst from `burstAt` to the end of the block,
+        // and an optional MIDI note-on at `noteAt`. Returns the LFO phase at the end of the block.
+        auto runTrigBlock = [&] (int burstAt, float burstAmp, int noteAt) {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < block; ++i)
+                    buffer.setSample (ch, i, burstAt >= 0 && i >= burstAt ? burstAmp * (i % 2 ? 1.0f : -1.0f) : 0.0f);
+            midi.clear();
+            if (noteAt >= 0)
+                midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), noteAt);
+            proc->processBlock (buffer, midi);
+            midi.clear();
+            host.ppq += block / sr * host.bpm / 60.0;
+            return (double) proc->live.lfoPhase.load();
+        };
+        auto setup = [&] (params::LfoRetrig mode, bool sync) {
+            resetAll();
+            setParam (state, params::lfoDepth, 1.0f);
+            setParam (state, params::lfoSync, sync ? 1.0f : 0.0f);
+            setParam (state, params::lfoRate, 1.0f);
+            setParam (state, params::lfoRetrig, (float) mode);
+            setParam (state, params::lfoThreshold, -24.0f);
+            proc->prepareToPlay (sr, block);
+            for (int b = 0; b < 37; ++b) // let the phase drift somewhere arbitrary
+                runTrigBlock (-1, 0.0f, -1);
+        };
+        const double inc = 1.0 / sr; // 1 Hz
+
+        setup (params::LfoRetrig::Transient, false);
+        auto count0 = proc->live.retrigCount.load();
+        double ph = runTrigBlock (100, 0.5f, -1);
+        check (std::abs (ph - (block - 100) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 1,
+               "transient restarts the LFO at the burst (phase)", ph);
+
+        // Held loud: no more triggers. Silence, then a new hit: triggers again.
+        for (int b = 0; b < 20; ++b)
+            runTrigBlock (0, 0.5f, -1);
+        check (proc->live.retrigCount.load() == count0 + 1, "sustained input doesn't retrigger (count)", proc->live.retrigCount.load() - count0);
+        for (int b = 0; b < 30; ++b)
+            runTrigBlock (-1, 0.0f, -1);
+        ph = runTrigBlock (300, 0.5f, -1);
+        check (std::abs (ph - (block - 300) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 2,
+               "re-arms after the level drops (phase)", ph);
+
+        // Below the threshold (-24 dB = 0.063): no trigger.
+        for (int b = 0; b < 30; ++b)
+            runTrigBlock (-1, 0.0f, -1);
+        runTrigBlock (100, 0.04f, -1);
+        check (proc->live.retrigCount.load() == count0 + 2, "input below threshold doesn't trigger (count)", proc->live.retrigCount.load() - count0);
+
+        // MIDI notes don't count in Transient mode.
+        runTrigBlock (-1, 0.0f, 50);
+        check (proc->live.retrigCount.load() == count0 + 2, "transient mode ignores MIDI (count)", proc->live.retrigCount.load() - count0);
+
+        setup (params::LfoRetrig::Midi, false);
+        count0 = proc->live.retrigCount.load();
+        ph = runTrigBlock (-1, 0.0f, 200);
+        check (std::abs (ph - (block - 200) * inc) < 1e-9 && proc->live.retrigCount.load() == count0 + 1,
+               "MIDI note-on restarts the LFO, sample accurate (phase)", ph);
+        runTrigBlock (0, 0.5f, -1);
+        check (proc->live.retrigCount.load() == count0 + 1, "MIDI mode ignores audio transients (count)", proc->live.retrigCount.load() - count0);
+
+        setup (params::LfoRetrig::Free, false);
+        count0 = proc->live.retrigCount.load();
+        const double before = proc->live.lfoPhase.load();
+        ph = runTrigBlock (100, 0.5f, 100);
+        const double expectedFree = std::fmod (before + block * inc, 1.0);
+        check (std::abs (ph - expectedFree) < 1e-6 && proc->live.retrigCount.load() == count0, "Free mode ignores hits and notes (phase error)",
+               std::abs (ph - expectedFree));
+
+        // Synced + retrigger: the host bar no longer sets the phase; the rate is still tempo-synced.
+        setup (params::LfoRetrig::Midi, true);
+        host.ppq = 10.4;
+        ph = runTrigBlock (-1, 0.0f, 80);
+        const double syncInc = (host.bpm / 60.0) / zm::syncDivisions[(size_t) zm::defaultSyncDivision].quarterNotes / sr;
+        check (std::abs (ph - (block - 80) * syncInc) < 1e-9, "synced: MIDI retrigger overrides bar lock (phase)", ph);
+        ph = runTrigBlock (-1, 0.0f, -1);
+        check (std::abs (ph - (2 * block - 80) * syncInc) < 1e-9, "synced: runs at the tempo rate after the trigger", ph);
+        resetAll();
+    }
+
+    std::printf ("LFO on/off\n");
+    {
+        resetAll();
+        setParam (state, params::lfoDepth, 1.0f);
+        setParam (state, params::lfoSync, 0.0f);
+        setParam (state, params::lfoRate, 4.0f);
+        setParam (state, params::lfoTarget, (float) params::LfoTarget::Cutoff);
+        auto span = [&] {
+            float lo = 1e9f, hi = 0.0f;
+            for (int b = 0; b < 60; ++b)
+            {
+                runBlock();
+                lo = std::min (lo, proc->live.cutoffHz.load());
+                hi = std::max (hi, proc->live.cutoffHz.load());
+            }
+            return hi / lo;
+        };
+        const float onSpan = span();
+        setParam (state, params::lfoOn, 0.0f);
+        for (int b = 0; b < 40; ++b) // fade out
+            runBlock();
+        const float offSpan = span();
+        check (onSpan > 10.0f && offSpan < 1.001f, "LFO off: no modulation (cutoff ratio)", offSpan);
+        check (std::abs (proc->live.cutoffHz.load() - 1000.0f) < 1.0f, "LFO off: cutoff back at the knob (Hz)", proc->live.cutoffHz.load());
+        setParam (state, params::lfoOn, 1.0f);
+        check (span() > 10.0f, "LFO back on: modulation resumes (ratio)", onSpan);
+
+        resetAll();
+    }
+
+    std::printf ("Filter link\n");
+    {
+        resetAll();
+        setParam (state, params::cutoff, 2345.0f);
+        setParam (state, params::morph, 0.73f);
+        setParam (state, params::poles, 3.4f);
+        setParam (state, params::postCutoff, 300.0f);
+        setParam (state, params::postMorph, 0.1f);
+        setParam (state, params::postPoles, 1.0f);
+        setParam (state, params::filterLink, 1.0f);
+        for (int b = 0; b < 30; ++b)
+            runBlock();
+        check (std::abs (proc->live.postCutoffHz.load() - 2345.0f) < 2.0f && std::abs (proc->live.postMorph.load() - 0.73f) < 0.002f
+                   && std::abs (proc->live.postPoles.load() - 3.4f) < 0.011f,
+               "linked: filter 2 uses filter 1's cutoff, morph and poles", proc->live.postCutoffHz.load());
+
+        setParam (state, params::cutoff, 500.0f);
+        for (int b = 0; b < 30; ++b)
+            runBlock();
+        check (std::abs (proc->live.postCutoffHz.load() - 500.0f) < 1.0f, "linked: filter 2 follows filter 1 changes (Hz)", proc->live.postCutoffHz.load());
+
+        // The LFO selection still applies per filter: Filter 1 only leaves filter 2 at the base value.
+        setParam (state, params::lfoDepth, 1.0f);
+        setParam (state, params::lfoSync, 0.0f);
+        setParam (state, params::lfoRate, 4.0f);
+        setParam (state, params::lfoFilter, (float) params::LfoFilter::Filter1);
+        float lo = 1e9f, hi = 0.0f;
+        for (int b = 0; b < 60; ++b)
+        {
+            runBlock();
+            lo = std::min (lo, proc->live.postCutoffHz.load());
+            hi = std::max (hi, proc->live.postCutoffHz.load());
+        }
+        check (hi / lo < 1.01f, "linked + LFO on Filter 1: filter 2 holds the base cutoff (ratio)", hi / lo);
+
+        setParam (state, params::lfoDepth, 0.0f);
+        setParam (state, params::filterLink, 0.0f);
+        for (int b = 0; b < 30; ++b)
+            runBlock();
+        check (std::abs (proc->live.postCutoffHz.load() - 300.0f) < 1.0f && std::abs (proc->live.postPoles.load() - 1.0f) < 0.011f,
+               "unlinked: filter 2 back to its own settings (Hz)", proc->live.postCutoffHz.load());
+        resetAll();
     }
 
     std::printf ("Oversampling\n");
@@ -659,6 +890,22 @@ int main (int argc, char** argv)
             juce::FileOutputStream out (file);
             juce::PNGImageFormat().writeImageToStream (image, out);
             check (out.getStatus().wasOk(), "wrote " + file.getFullPathName(), mode);
+        }
+        // Filter 2 linked to filter 1.
+        {
+            setParam (state, params::routing, (float) params::Routing::Serial);
+            setParam (state, params::filterLink, 1.0f);
+            for (int b = 0; b < 40; ++b)
+                runBlock();
+            if (auto* ed = dynamic_cast<ZMackityEditor*> (editor.get()))
+                ed->refreshFromParameters();
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            const auto file = outDir.getChildFile ("snapshot-linked.png");
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (image, out);
+            check (out.getStatus().wasOk(), "wrote " + file.getFullPathName(), 0);
+            setParam (state, params::filterLink, 0.0f);
         }
         // The save dialog, drawn inside the window.
         for (auto* child : editor->getChildren())

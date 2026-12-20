@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include "dsp/FeedbackPredictor.h"
+
 using namespace ui;
 
 ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
@@ -17,6 +19,7 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
       lfoRate (p.apvts, params::lfoRate, "Rate", colours::lfo),
       lfoDivision (p.apvts, params::lfoDivision, "Rate", colours::lfo),
       lfoDepth (p.apvts, params::lfoDepth, "Depth", colours::lfo),
+      lfoThreshold (p.apvts, params::lfoThreshold, "Thresh", colours::lfo),
       mix (p.apvts, params::mix, "Mix", colours::text),
       output (p.apvts, params::output, "Output", colours::text),
       postAmount (p.apvts, params::postAmount, "Amount", colours::post),
@@ -26,13 +29,15 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
       feedback (p.apvts, params::feedback, "Feedback", colours::feedback),
       presetBar (p.presets, dialog),
       mackOnAttachment (p.apvts, params::mackOn, mackOn),
-      lfoSyncAttachment (p.apvts, params::lfoSync, lfoSync)
+      lfoSyncAttachment (p.apvts, params::lfoSync, lfoSync),
+      linkAttachment (p.apvts, params::filterLink, linkFilters),
+      lfoOnAttachment (p.apvts, params::lfoOn, lfoOn)
 {
     setLookAndFeel (&lnf);
 
     for (auto* c : std::initializer_list<juce::Component*> { &response, &lfoDisplay, &cutoff, &morph, &poles, &filterDrive,
                                                             &filterLevel, &mackDrive, &mackOut, &lfoRate, &lfoDivision,
-                                                            &lfoDepth, &mix, &output, &mackOn, &lfoSync, &lfoShape,
+                                                            &lfoDepth, &lfoThreshold, &mix, &output, &mackOn, &lfoSync, &lfoShape,
                                                             &postAmount, &postCutoff, &postMorph, &postPoles, &feedback })
         addAndMakeVisible (c);
 
@@ -42,6 +47,14 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
     for (size_t i = 0; i < zm::lfoShapeNames.size(); ++i)
         lfoShape.addItem (zm::lfoShapeNames[i], (int) i + 1);
     shapeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, params::lfoShape, lfoShape);
+
+    // Retrigger: item IDs 1..3 match the parameter's choices; the heading doesn't take an ID.
+    lfoRetrig.addSectionHeading ("Retrigger");
+    lfoRetrig.addItem ("Free Run", 1);
+    lfoRetrig.addItem ("Transient", 2);
+    lfoRetrig.addItem ("MIDI Note", 3);
+    retrigAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, params::lfoRetrig, lfoRetrig);
+    addAndMakeVisible (lfoRetrig);
 
     for (size_t i = 0; i < targetButtons.size(); ++i)
     {
@@ -107,6 +120,11 @@ ZMackityEditor::ZMackityEditor (ZMackityProcessor& p)
         addAndMakeVisible (b);
     }
 
+    linkFilters.setColour (juce::ToggleButton::tickColourId, colours::post);
+    addAndMakeVisible (linkFilters);
+    lfoOn.setColour (juce::ToggleButton::tickColourId, colours::lfo);
+    addAndMakeVisible (lfoOn);
+
     addAndMakeVisible (presetBar);
     addChildComponent (dialog); // added last so it sits on top
 
@@ -162,6 +180,62 @@ void ZMackityEditor::paint (juce::Graphics& g)
     }
 
     drawRouting (g, routingArea);
+    drawOscillationBadge (g);
+}
+
+void ZMackityEditor::updateOscillationPrediction()
+{
+    auto value = [this] (const char* id) { return (double) proc.apvts.getRawParameterValue (id)->load(); };
+    const double rate = proc.live.processRate.load();
+    const double voicing = proc.live.sampleRate.load();
+    const auto routing = (params::Routing) juce::jlimit (0, 2, (int) value (params::routing));
+    const double amount = value (params::postAmount);
+
+    zm::LoopFilter f1, f2;
+    f1.coeffs = zm::ZMorphFilter::computeCoeffs (proc.live.cutoffHz.load(), proc.live.morph.load(), rate, voicing);
+    f1.stages = value (params::poles);
+    f2.coeffs = zm::ZMorphFilter::computeCoeffs (proc.live.postCutoffHz.load(), proc.live.postMorph.load(), rate, voicing);
+    f2.stages = proc.live.postPoles.load();
+    f2.gain = 0.0;
+    if (routing == params::Routing::Parallel)
+    {
+        f1.gain = juce::jmin (1.0, 2.0 * (1.0 - amount));
+        f2.gain = juce::jmin (1.0, 2.0 * amount);
+    }
+
+    const double parallelScale = routing == params::Routing::Parallel ? (double) proc.live.parallelFeedbackScale.load() : 1.0;
+    oscOnset = zm::FeedbackPredictor::onset (f1, f2, value (params::mackOn) > 0.5 ? 1.0 : 0.0, params::feedbackMaxGain * parallelScale,
+                                             params::feedbackHighpassHz, rate);
+    const double fb = proc.live.feedback.load();
+    oscState = fb <= 0.0 ? 0 : fb >= oscOnset ? 2 : fb >= oscOnset - 0.08 ? 1 : 0;
+}
+
+// Status badge in the Feedback panel header: where the loop starts to self-oscillate (grey),
+// close to it (amber, within 8%), or past it (red).
+void ZMackityEditor::drawOscillationBadge (juce::Graphics& g)
+{
+    const float s = scale;
+    const auto r = juce::Rectangle<float> (832 * s, 646 * s, 96 * s, 19 * s);
+    const auto warn = juce::Colour (0xffffb347);
+    juce::String text;
+    if (oscState == 2)
+    {
+        g.setColour (colours::feedback.withAlpha (0.25f));
+        g.fillRoundedRectangle (r.expanded (3.0f * s), 12.0f * s);
+        g.setColour (colours::feedback);
+        g.fillRoundedRectangle (r, 10.0f * s);
+        g.setColour (colours::background);
+        text = "SELF-OSC";
+    }
+    else
+    {
+        const auto c = oscState == 1 ? warn : colours::dim.withAlpha (0.8f);
+        g.setColour (c);
+        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f * s, 1.2f * s);
+        text = oscOnset > 1.0 ? juce::String ("NO SELF-OSC") : "OSC AT " + juce::String (juce::roundToInt (oscOnset * 100.0)) + "%";
+    }
+    g.setFont (lnf.font (10.5f, true));
+    g.drawText (text, r, juce::Justification::centred);
 }
 
 // Small signal-flow diagram for the current routing mode, with the feedback loop.
@@ -210,10 +284,15 @@ void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area
 
     const float fbWidth = fb > 0.0f ? 1.5f + 1.5f * fb : 1.2f;
     const auto fbColour = fb > 0.0f ? colours::feedback.withAlpha (0.35f + 0.65f * fb) : colours::dim.withAlpha (0.35f);
+    const juce::String fbText = juce::String (juce::roundToInt (fb * 100.0f)) + "%";
+    auto fbLine = [&] (std::initializer_list<juce::Point<float>> points, juce::Point<float> arrowFrom, juce::Point<float> arrowTo) {
+        line (points, fbColour, fbWidth);
+        arrow (arrowFrom, arrowTo, fbColour, fbWidth);
+    };
     auto fbLabel = [&] (float x, float y) {
         g.setColour (fbColour);
         g.setFont (lnf.font (10.0f, true));
-        g.drawText (juce::String (juce::roundToInt (fb * 100.0f)) + "%", at (x, y, 36, 14), juce::Justification::centredLeft);
+        g.drawText (fbText, at (x, y, 36, 14), juce::Justification::centredLeft);
     };
     auto levelColour = [&] (float level) {
         return colours::post.withAlpha (0.25f + 0.75f * level).interpolatedWith (colours::dim, 1.0f - level);
@@ -230,8 +309,7 @@ void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area
             const auto f1 = at (4, 0, 100, 22), mk = at (4, 47, 100, 22), f2 = at (4, 94, 100, 22);
             arrow ({ f1.getCentreX(), f1.getBottom() }, { mk.getCentreX(), mk.getY() }, colours::dim);
             arrow ({ mk.getCentreX(), mk.getBottom() }, { f2.getCentreX(), f2.getY() }, levelColour (amount));
-            line ({ { mk.getRight(), mk.getCentreY() }, pt (126, 58), pt (126, 11) }, fbColour, fbWidth);
-            arrow (pt (126, 11), { f1.getRight(), f1.getCentreY() }, fbColour, fbWidth);
+            fbLine ({ { mk.getRight(), mk.getCentreY() }, pt (126, 58), pt (126, 11) }, pt (126, 11), { f1.getRight(), f1.getCentreY() });
             fbLabel (130, 27);
             drawBox (f1, "FILTER 1", colours::filter, 1.0f);
             drawBox (mk, "MACKITY", colours::mackity, mackLevel);
@@ -247,8 +325,7 @@ void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area
             arrow (pt (107, 4), { f2.getCentreX(), f2.getY() }, levelColour (gain2));
             arrow ({ f1.getCentreX(), f1.getBottom() }, { mk.getX() + 22 * s, mk.getY() }, colours::filter.withAlpha (0.25f + 0.75f * gain1));
             arrow ({ f2.getCentreX(), f2.getBottom() }, { mk.getRight() - 22 * s, mk.getY() }, levelColour (gain2));
-            line ({ { mk.getRight(), mk.getCentreY() }, pt (152, 73), pt (152, 4) }, fbColour, fbWidth);
-            arrow (pt (152, 4), pt (108, 4), fbColour, fbWidth);
+            fbLine ({ { mk.getRight(), mk.getCentreY() }, pt (152, 73), pt (152, 4) }, pt (152, 4), pt (108, 4));
             fbLabel (126, 88);
             drawBox (f1, "FILT 1", colours::filter, gain1);
             drawBox (f2, "FILT 2", colours::post, gain2);
@@ -271,8 +348,7 @@ void ZMackityEditor::drawRouting (juce::Graphics& g, juce::Rectangle<float> area
             arrow ({ mk.getCentreX(), sum.getCentreY() }, { sum.getX(), sum.getCentreY() }, colours::mackity.withAlpha (0.25f + 0.75f * gain1));
             line ({ { f2.getCentreX(), f2.getBottom() }, { f2.getCentreX(), sum.getCentreY() } }, levelColour (gain2), 1.5f);
             arrow ({ f2.getCentreX(), sum.getCentreY() }, { sum.getRight(), sum.getCentreY() }, levelColour (gain2));
-            line ({ { mk.getX(), mk.getCentreY() }, pt (4, 67), pt (4, 27) }, fbColour, fbWidth);
-            arrow (pt (4, 27), { f1.getX(), f1.getCentreY() }, fbColour, fbWidth);
+            fbLine ({ { mk.getX(), mk.getCentreY() }, pt (4, 67), pt (4, 27) }, pt (4, 27), { f1.getX(), f1.getCentreY() });
             fbLabel (0, 76);
             drawBox (f1, "FILT 1", colours::filter, gain1);
             drawBox (mk, "MACKITY", colours::mackity, mackLevel * gain1);
@@ -305,7 +381,7 @@ void ZMackityEditor::resized()
     panels = {
         { R (16, 60, 600, 564), "Z-PLANE FILTER", colours::filter },
         { R (628, 60, 316, 200), "MACKITY", colours::mackity },
-        { R (628, 272, 316, 240), "LFO", colours::lfo },
+        { R (628, 272, 316, 240), {}, colours::lfo }, // titled by its on/off button
         { R (628, 524, 316, 100), {}, colours::text },
         { R (16, 636, 600, 172), "FILTER 2", colours::post },
         { R (628, 636, 316, 172), "FEEDBACK", colours::feedback },
@@ -319,6 +395,7 @@ void ZMackityEditor::resized()
     // Filter 2 and feedback panels.
     for (size_t i = 0; i < routingButtons.size(); ++i)
         place (routingButtons[i], 300 + (float) i * 104, 645, 100, 22);
+    place (linkFilters, 140, 645, 80, 22);
     place (postAmount, 32, 668, 142, 132);
     place (postCutoff, 174, 668, 142, 132);
     place (postMorph, 316, 668, 142, 132);
@@ -340,12 +417,15 @@ void ZMackityEditor::resized()
     place (mackOut, 800, 112, 120, 132);
 
     // LFO panel.
-    place (lfoSync, 744, 282, 74, 24);
-    place (lfoShape, 826, 282, 102, 24);
+    place (lfoOn, 642, 282, 56, 24);
+    place (lfoSync, 702, 282, 64, 24);
+    place (lfoShape, 770, 282, 74, 24);
+    place (lfoRetrig, 848, 282, 80, 24);
     place (lfoDisplay, 644, 312, 284, 42);
-    place (lfoRate, 660, 356, 120, 100);
-    place (lfoDivision, 660, 356, 120, 100);
-    place (lfoDepth, 800, 356, 120, 100);
+    place (lfoRate, 644, 356, 96, 100);
+    place (lfoDivision, 644, 356, 96, 100);
+    place (lfoDepth, 738, 356, 96, 100);
+    place (lfoThreshold, 832, 356, 96, 100);
     for (size_t i = 0; i < targetButtons.size(); ++i)
         place (targetButtons[i], 644 + (float) i * 72, 458, 68, 21);
     for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
@@ -356,13 +436,14 @@ void ZMackityEditor::resized()
     place (output, 798, 528, 120, 92);
 
     for (auto* k : { &cutoff, &morph, &poles, &filterDrive, &filterLevel, &mackDrive, &mackOut, &lfoRate, &lfoDivision,
-                     &lfoDepth, &mix, &output, &postAmount, &postCutoff, &postMorph, &postPoles, &feedback })
+                     &lfoDepth, &lfoThreshold, &mix, &output, &postAmount, &postCutoff, &postMorph, &postPoles, &feedback })
         k->setScale (s);
 
     // Fonts depend on scale; rebuild cached text layouts.
     lfoShape.lookAndFeelChanged();
+    lfoRetrig.lookAndFeelChanged();
     for (auto* k : { &cutoff, &morph, &poles, &filterDrive, &filterLevel, &mackDrive, &mackOut, &lfoRate, &lfoDivision,
-                     &lfoDepth, &mix, &output, &postAmount, &postCutoff, &postMorph, &postPoles, &feedback })
+                     &lfoDepth, &lfoThreshold, &mix, &output, &postAmount, &postCutoff, &postMorph, &postPoles, &feedback })
         k->slider.lookAndFeelChanged();
 }
 
@@ -401,26 +482,68 @@ void ZMackityEditor::refreshFromParameters()
     for (size_t i = 0; i < targetButtons.size(); ++i)
         targetButtons[i].setToggleState ((int) i == target, juce::dontSendNotification);
 
-    const bool lfoOn = proc.apvts.getRawParameterValue (params::lfoDepth)->load() > 0.0f;
+    const bool lfoEnabled = proc.apvts.getRawParameterValue (params::lfoOn)->load() > 0.5f;
+    const bool lfoActive = lfoEnabled && proc.apvts.getRawParameterValue (params::lfoDepth)->load() > 0.0f;
+    for (auto* c : std::initializer_list<juce::Component*> { &lfoSync, &lfoShape, &lfoRetrig, &lfoDisplay, &lfoRate, &lfoDivision,
+                                                            &lfoDepth, &targetButtons[0], &targetButtons[1], &targetButtons[2],
+                                                            &targetButtons[3] })
+        c->setAlpha (lfoEnabled ? 1.0f : 0.45f);
     const int lfoFilter = (int) proc.apvts.getRawParameterValue (params::lfoFilter)->load();
     const bool onFilter1 = lfoFilter != (int) params::LfoFilter::Filter2;
     const bool onFilter2 = lfoFilter != (int) params::LfoFilter::Filter1;
-    const bool cutoffTarget = lfoOn && target == (int) params::LfoTarget::Cutoff;
-    const bool morphTarget = lfoOn && target == (int) params::LfoTarget::Morph;
+    const bool cutoffTarget = lfoActive && target == (int) params::LfoTarget::Cutoff;
+    const bool morphTarget = lfoActive && target == (int) params::LfoTarget::Morph;
     setModulation (cutoff, params::cutoff, proc.live.cutoffHz.load(), cutoffTarget && onFilter1);
     setModulation (morph, params::morph, proc.live.morph.load(), morphTarget && onFilter1);
-    setModulation (postCutoff, params::postCutoff, proc.live.postCutoffHz.load(), cutoffTarget && onFilter2);
-    setModulation (postMorph, params::postMorph, proc.live.postMorph.load(), morphTarget && onFilter2);
+    // Linked: Filter 2's own knobs are ignored; their rings show the values it's actually using.
+    const bool linked = proc.apvts.getRawParameterValue (params::filterLink)->load() > 0.5f;
+    setModulation (postCutoff, params::postCutoff, proc.live.postCutoffHz.load(), linked || (cutoffTarget && onFilter2));
+    setModulation (postMorph, params::postMorph, proc.live.postMorph.load(), linked || (morphTarget && onFilter2));
+    setModulation (postPoles, params::postPoles, proc.live.postPoles.load(), linked);
+    auto linkedText = [&] (const char* id, float v) {
+        if (! linked)
+            return juce::String();
+        auto* param = proc.apvts.getParameter (id);
+        return param->getText (param->convertTo0to1 (juce::jlimit (param->getNormalisableRange().start,
+                                                                   param->getNormalisableRange().end, v)), 0);
+    };
+    postCutoff.setOverrideText (linkedText (params::postCutoff, proc.live.postCutoffHz.load()));
+    postMorph.setOverrideText (linkedText (params::postMorph, proc.live.postMorph.load()));
+    postPoles.setOverrideText (linkedText (params::postPoles, proc.live.postPoles.load()));
+    for (auto* k : { &postCutoff, &postMorph, &postPoles })
+        k->slider.setEnabled (! linked);
 
     // The filter selector only matters for Cutoff and Morph.
     const bool filterTarget = target == (int) params::LfoTarget::Cutoff || target == (int) params::LfoTarget::Morph;
     for (size_t i = 0; i < lfoFilterButtons.size(); ++i)
     {
         lfoFilterButtons[i].setToggleState ((int) i == lfoFilter, juce::dontSendNotification);
-        lfoFilterButtons[i].setAlpha (filterTarget ? 1.0f : 0.4f);
+        lfoFilterButtons[i].setAlpha (filterTarget && lfoEnabled ? 1.0f : 0.4f);
     }
-    setModulation (mackDrive, params::mackDrive, proc.live.mackDriveDb.load(), lfoOn && target == (int) params::LfoTarget::Drive);
-    setModulation (feedback, params::feedback, proc.live.feedback.load(), lfoOn && target == (int) params::LfoTarget::Feedback);
+    const int retrig = (int) proc.apvts.getRawParameterValue (params::lfoRetrig)->load();
+    lfoThreshold.setAlpha (retrig == (int) params::LfoRetrig::Transient && lfoEnabled ? 1.0f : 0.45f);
+    lfoDisplay.pollRetrigger();
+
+    setModulation (mackDrive, params::mackDrive, proc.live.mackDriveDb.load(), lfoActive && target == (int) params::LfoTarget::Drive);
+    setModulation (feedback, params::feedback, proc.live.feedback.load(), lfoActive && target == (int) params::LfoTarget::Feedback);
+
+    updateOscillationPrediction();
+    {
+        auto& props = feedback.slider.getProperties();
+        const bool show = oscOnset <= 1.0; // amber zone on the Feedback knob from the onset up
+        const double zonePos = juce::jlimit (0.0, 1.0, oscOnset);
+        if (show && (! props.contains (ui::oscZone) || std::abs ((double) props[ui::oscZone] - zonePos) > 1e-3))
+        {
+            props.set (ui::oscZone, zonePos);
+            feedback.slider.repaint();
+        }
+        else if (! show && props.contains (ui::oscZone))
+        {
+            props.remove (ui::oscZone);
+            feedback.slider.repaint();
+        }
+    }
+    repaint (juce::Rectangle<float> (820 * scale, 640 * scale, 116 * scale, 30 * scale).toNearestInt()); // badge
 
     const bool mackityOn = proc.apvts.getRawParameterValue (params::mackOn)->load() > 0.5f;
     mackDrive.setAlpha (mackityOn ? 1.0f : 0.45f);

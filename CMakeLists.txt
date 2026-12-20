@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ZMackity VERSION 0.1.0 LANGUAGES C CXX)
+project(ZMackity VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,12 +28,12 @@ juce_add_plugin(ZMackity
     PLUGIN_MANUFACTURER_CODE    Bxkd
     PLUGIN_CODE                 Zmk1
     IS_SYNTH                    FALSE
-    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_INPUT            TRUE
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD     ${ZMACKITY_COPY_PLUGINS}
-    AU_MAIN_TYPE                kAudioUnitType_Effect
+    AU_MAIN_TYPE                kAudioUnitType_MusicEffect
     VST3_CATEGORIES             Fx Filter Distortion
     FORMATS                     AU VST3 Standalone
     PRODUCT_NAME                "Z-Mackity")

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "dsp/FeedbackPredictor.h"
 
 ZMackityProcessor::ZMackityProcessor()
     : AudioProcessor (BusesProperties()
@@ -14,7 +15,7 @@ ZMackityProcessor::ZMackityProcessor()
             get (params::lfoDivision), get (params::lfoShape), get (params::lfoDepth),   get (params::lfoTarget),
             get (params::postAmount), get (params::postCutoff), get (params::postMorph), get (params::postPoles),
             get (params::feedback), get (params::routing),
-            get (params::lfoFilter), get (params::oversampling) };
+            get (params::lfoFilter), get (params::oversampling), get (params::lfoRetrig), get (params::lfoThreshold), get (params::filterLink), get (params::lfoOn) };
 }
 
 bool ZMackityProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -32,6 +33,12 @@ void ZMackityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     lfo.prepare (sampleRate);
     live.sampleRate = sampleRate;
 
+    detectorRelease = std::exp (-1.0 / (params::retrigReleaseMs * 0.001 * sampleRate));
+    detectorHoldSamples = juce::roundToInt (params::retrigHoldMs * 0.001 * sampleRate);
+    detectorEnv = 0.0;
+    detectorArmed = true;
+    detectorHold = 0;
+
     // Oversamplers for 2x, 4x and 8x, all ready so switching never allocates.
     int maxLatency = 0;
     for (size_t i = 0; i < oversamplers.size(); ++i)
@@ -46,8 +53,9 @@ void ZMackityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     for (auto* s : { &smLogCutoff, &smMorph, &smPoles, &smFilterDrive, &smFilterLevel, &smMackOn, &smMackDrive,
                      &smMackOut, &smMix, &smOutput, &smDepth, &smPostAmount, &smLogPostCutoff, &smPostMorph,
-                     &smPostPoles, &smFeedback })
+                     &smPostPoles, &smFeedback, &smParallelScale })
         s->prepare (sampleRate, 0.02);
+    smParallelScale.reset (1.0);
 
     smLogCutoff.reset (std::log ((double) raw.cutoff->load()));
     smMorph.reset (raw.morph->load());
@@ -59,11 +67,12 @@ void ZMackityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     smMackOut.reset (raw.mackOut->load());
     smMix.reset (raw.mix->load());
     smOutput.reset (raw.output->load());
-    smDepth.reset (raw.lfoDepth->load());
+    smDepth.reset (raw.lfoOn->load() > 0.5f ? raw.lfoDepth->load() : 0.0f);
     smPostAmount.reset (raw.postAmount->load());
-    smLogPostCutoff.reset (std::log ((double) raw.postCutoff->load()));
-    smPostMorph.reset (raw.postMorph->load());
-    smPostPoles.reset (raw.postPoles->load());
+    const bool linked = raw.filterLink->load() > 0.5f;
+    smLogPostCutoff.reset (std::log ((double) (linked ? raw.cutoff : raw.postCutoff)->load()));
+    smPostMorph.reset ((linked ? raw.morph : raw.postMorph)->load());
+    smPostPoles.reset ((linked ? raw.poles : raw.postPoles)->load());
     smFeedback.reset (raw.feedback->load());
 
     activeRouting = pendingRouting = (params::Routing) juce::jlimit (0, 2, (int) raw.routing->load());
@@ -109,7 +118,7 @@ void ZMackityProcessor::handleAsyncUpdate()
     setLatencySamples (live.latencySamples.load());
 }
 
-void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -130,11 +139,13 @@ void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     smMackOut.setTarget (raw.mackOut->load());
     smMix.setTarget (raw.mix->load());
     smOutput.setTarget (raw.output->load());
-    smDepth.setTarget (raw.lfoDepth->load());
+    smDepth.setTarget (raw.lfoOn->load() > 0.5f ? raw.lfoDepth->load() : 0.0f); // off fades out over ~20 ms
     smPostAmount.setTarget (raw.postAmount->load());
-    smLogPostCutoff.setTarget (std::log ((double) raw.postCutoff->load()));
-    smPostMorph.setTarget (raw.postMorph->load());
-    smPostPoles.setTarget (raw.postPoles->load());
+    // Linked: Filter 2 takes Filter 1's settings (the LFO still moves each filter as selected).
+    const bool linked = raw.filterLink->load() > 0.5f;
+    smLogPostCutoff.setTarget (std::log ((double) (linked ? raw.cutoff : raw.postCutoff)->load()));
+    smPostMorph.setTarget ((linked ? raw.morph : raw.postMorph)->load());
+    smPostPoles.setTarget ((linked ? raw.poles : raw.postPoles)->load());
     smFeedback.setTarget (raw.feedback->load());
 
     const auto shape = (zm::LfoShape) juce::jlimit (0, (int) zm::lfoShapeNames.size() - 1, (int) raw.lfoShape->load());
@@ -144,8 +155,17 @@ void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const bool modFilter1 = lfoFilter != params::LfoFilter::Filter2;
     const bool modFilter2 = lfoFilter != params::LfoFilter::Filter1;
     pendingRouting = (params::Routing) juce::jlimit (0, 2, (int) raw.routing->load());
+    const auto retrig = (params::LfoRetrig) juce::jlimit (0, 2, (int) raw.lfoRetrig->load());
 
-    // LFO rate, and phase lock to the host when synced and playing.
+    // MIDI note-ons, in order, for the MIDI retrigger mode.
+    numMidiTriggers = nextMidiTrigger = 0;
+    if (retrig == params::LfoRetrig::Midi)
+        for (const auto metadata : midiMessages)
+            if (metadata.getMessage().isNoteOn() && numMidiTriggers < maxMidiTriggers)
+                midiTriggers[(size_t) numMidiTriggers++] = metadata.samplePosition;
+    midiMessages.clear();
+
+    // LFO rate, and phase lock to the host when synced, playing and not retriggered.
     double lfoIncrement = raw.lfoRate->load() / sr;
     if (sync)
     {
@@ -165,7 +185,7 @@ void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         const int divIndex = juce::jlimit (0, (int) zm::syncDivisions.size() - 1, (int) raw.lfoDivision->load());
         const double cycleQuarters = zm::syncDivisions[(size_t) divIndex].quarterNotes;
         lfoIncrement = (bpm / 60.0) / cycleQuarters / sr;
-        if (playing && ppq)
+        if (playing && ppq && retrig == params::LfoRetrig::Free)
             lfo.setPhase (*ppq / cycleQuarters);
     }
 
@@ -177,6 +197,8 @@ void ZMackityProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     controls.modFilter1 = modFilter1;
     controls.modFilter2 = modFilter2;
     controls.lfoIncrement = lfoIncrement;
+    controls.retrig = retrig;
+    controls.threshold = juce::Decibels::decibelsToGain ((double) raw.lfoThreshold->load());
 
     for (int start = 0; start < numSamples; start += maxChunk)
         processChunk (buffer, start, juce::jmin (maxChunk, numSamples - start), controls);
@@ -205,10 +227,43 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
 
     double cutoffHz = 1000.0, morph = 0.0, mackDriveDb = 0.0, lfoOut = 0.0;
     double postCutoffHz = 4000.0, postMorph = 0.0, feedbackAmount = 0.0;
+    double stages1 = 2.0, stages2 = 1.0, balance = 0.0;
 
     for (int i = 0; i < numSamples; ++i)
     {
         // Controls run at the host rate.
+        bool trigger = false;
+        while (nextMidiTrigger < numMidiTriggers && midiTriggers[(size_t) nextMidiTrigger] <= start + i)
+        {
+            trigger = true;
+            ++nextMidiTrigger;
+        }
+
+        // Transient detector on the input (the dry signal, so feedback can't retrigger itself).
+        const double peak = std::max (std::abs ((double) left[i]), right != nullptr ? std::abs ((double) right[i]) : 0.0);
+        detectorEnv = peak > detectorEnv ? peak : peak + detectorRelease * (detectorEnv - peak);
+        if (detectorHold > 0)
+            --detectorHold;
+        if (detectorArmed)
+        {
+            if (detectorEnv >= controls.threshold)
+            {
+                detectorArmed = false;
+                detectorHold = detectorHoldSamples;
+                trigger = trigger || controls.retrig == params::LfoRetrig::Transient;
+            }
+        }
+        else if (detectorHold == 0 && detectorEnv < controls.threshold * params::retrigRearmRatio)
+        {
+            detectorArmed = true;
+        }
+
+        if (trigger)
+        {
+            lfo.retrigger();
+            live.retrigCount.fetch_add (1, std::memory_order_relaxed);
+        }
+
         lfoOut = lfo.tick (controls.shape, controls.lfoIncrement);
         const double mod = lfoOut * smDepth.next();
 
@@ -260,6 +315,15 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
         const double mackOnAmount = smMackOn.next();
         const double fbGain = feedbackAmount * params::feedbackMaxGain;
 
+        // Feedback is scaled by the inverse of the loop's small-signal gain (Filter 1 Drive x Level,
+        // Mackity Drive x Out), so those knobs change the tone but not where the loop starts to
+        // self-oscillate: that stays near the top of the Feedback knob at any setting.
+        const double loopGain = fp.inputGain * fp.outputGain * ((1.0 - mackOnAmount) + mackOnAmount * mackTrim * mackPad);
+        const double fbNormalise = smParallelScale.next() / juce::jmax (1.0e-3, loopGain);
+        stages1 = fp.stages;
+        stages2 = pp.stages;
+        balance = amount;
+
         // Balance law for the parallel modes: both paths at full level in the middle.
         const double gain1 = juce::jmin (1.0, 2.0 * (1.0 - amount));
         const double gain2 = juce::jmin (1.0, 2.0 * amount);
@@ -300,8 +364,8 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
             const double inL = osL[j], inR = osR[j];
 
             // Feedback: last sample's Mackity output, highpassed and soft-limited.
-            const double fbL = fbGain * std::tanh (feedbackSample[0]);
-            const double fbR = fbGain * std::tanh (feedbackSample[1]);
+            const double fbL = fbGain * std::tanh (feedbackSample[0] * fbNormalise);
+            const double fbR = fbGain * std::tanh (feedbackSample[1] * fbNormalise);
 
             double l = 0.0, r = 0.0;
             switch (activeRouting)
@@ -389,7 +453,24 @@ void ZMackityProcessor::processChunk (juce::AudioBuffer<float>& buffer, int star
     live.morph = (float) morph;
     live.postCutoffHz = (float) postCutoffHz;
     live.postMorph = (float) postMorph;
+    live.postPoles = (float) stages2;
     live.feedback = (float) feedbackAmount;
+
+    // Parallel: keep the summed filters from doubling the loop gain (from this chunk's end settings).
+    double parallelScale = 1.0;
+    if (activeRouting == params::Routing::Parallel)
+    {
+        zm::LoopFilter f1, f2;
+        f1.coeffs = zm::ZMorphFilter::computeCoeffs (cutoffHz, morph, rate, baseRate);
+        f1.stages = stages1;
+        f1.gain = juce::jmin (1.0, 2.0 * (1.0 - balance));
+        f2.coeffs = zm::ZMorphFilter::computeCoeffs (postCutoffHz, postMorph, rate, baseRate);
+        f2.stages = stages2;
+        f2.gain = juce::jmin (1.0, 2.0 * balance);
+        parallelScale = zm::FeedbackPredictor::parallelNormalisation (f1, f2, rate);
+    }
+    smParallelScale.setTarget (parallelScale);
+    live.parallelFeedbackScale = (float) smParallelScale.getCurrent();
     live.mackDriveDb = (float) mackDriveDb;
     live.lfoValue = (float) lfoOut;
     live.lfoPhase = (float) lfo.getPhase();

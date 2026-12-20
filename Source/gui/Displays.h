@@ -121,7 +121,7 @@ public:
         if (postAmount > 0.0f)
         {
             const auto pc = zm::ZMorphFilter::computeCoeffs (proc.live.postCutoffHz.load(), proc.live.postMorph.load(), rate, sr);
-            const float postStages = proc.apvts.getRawParameterValue (params::postPoles)->load();
+            const float postStages = proc.live.postPoles.load();
             juce::Path post;
             const int steps = juce::jmax (64, (int) plot.getWidth() / 2);
             for (int i = 0; i <= steps; ++i)
@@ -239,7 +239,8 @@ public:
             else
                 p.lineTo (pt);
         }
-        g.setColour (colours::lfo.withAlpha (depth > 0.0f ? 1.0f : 0.45f));
+        const bool active = depth > 0.0f && proc.apvts.getRawParameterValue (params::lfoOn)->load() > 0.5f;
+        g.setColour (colours::lfo.withAlpha (active ? 1.0f : 0.45f));
         g.strokePath (p, juce::PathStrokeType (1.8f * s, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
 
         const float phase = proc.live.lfoPhase.load();
@@ -247,9 +248,35 @@ public:
         const float dotR = 4.5f * s;
         g.setColour (colours::text);
         g.fillEllipse (juce::Rectangle<float> (dotR * 2, dotR * 2).withCentre ({ x, yFor (proc.live.lfoValue.load()) }));
+
+        // Retrigger lamp, top right: lit briefly on each retrigger.
+        if (proc.apvts.getRawParameterValue (params::lfoRetrig)->load() > 0.5f)
+        {
+            const auto lamp = juce::Rectangle<float> (6.0f * s, 6.0f * s)
+                                  .withCentre ({ bounds.getRight() - 8.0f * s, bounds.getY() + 8.0f * s });
+            g.setColour (flash > 0 ? colours::lfo.brighter (0.6f) : colours::panelEdge);
+            g.fillEllipse (lamp);
+        }
+    }
+
+    // Called from the editor's timer: lights the lamp for a few frames after a retrigger.
+    void pollRetrigger()
+    {
+        const auto count = proc.live.retrigCount.load (std::memory_order_relaxed);
+        if (count != lastRetrigCount)
+        {
+            lastRetrigCount = count;
+            flash = 4;
+        }
+        else if (flash > 0)
+        {
+            --flash;
+        }
     }
 
 private:
     ZMackityProcessor& proc;
+    uint32_t lastRetrigCount = 0;
+    int flash = 0;
 };
 } // namespace ui

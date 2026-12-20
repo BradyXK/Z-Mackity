@@ -39,7 +39,8 @@ if you want it.
 3. RESCAN IN YOUR DAW
 
 Restart your DAW or rescan plugins. Z-Mackity is listed under
-"BradyXK Designs". Logic Pro may need a restart to pick up the AU.
+"BradyXK Designs". Logic Pro may need a restart to pick up the AU. In Logic it is
+listed under Audio Units > MIDI-controlled Effects (so it can take MIDI for the LFO retrigger).
 
 
 UPDATING: quit your DAW, then repeat steps 1-2 (replace the old files).

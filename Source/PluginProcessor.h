@@ -15,7 +15,8 @@
 //   Parallel:    in (+fb) -> filter 1 and filter 2 side by side, balanced and summed -> Mackity
 //   Dirty+Clean: in (+fb) -> filter 1 -> Mackity, plus in -> filter 2 (clean), balanced and summed
 // then dry/wet mix -> output.
-// One LFO, tempo-syncable, modulates Cutoff/Morph of either or both filters, or Mackity Drive.
+// One LFO, tempo-syncable, modulates Cutoff/Morph of either or both filters, Mackity Drive or
+// Feedback. It can be retriggered by input transients or MIDI note-ons.
 // With oversampling on, the audio path above runs at 2x/4x/8x the host rate (linear-phase
 // filters); the dry signal is delayed to match, and the latency is reported to the host.
 // The LFO and parameter smoothing stay at the host rate.
@@ -34,7 +35,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; } // LFO retrigger
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -59,6 +60,7 @@ public:
         std::atomic<float> mackDriveDb { 0.0f };
         std::atomic<float> postCutoffHz { 4000.0f };
         std::atomic<float> postMorph { 0.0f };
+        std::atomic<float> postPoles { 1.0f };
         std::atomic<float> feedback { 0.0f };
         std::atomic<float> lfoValue { 0.0f };
         std::atomic<float> lfoPhase { 0.0f };
@@ -66,6 +68,8 @@ public:
         std::atomic<double> sampleRate { 48000.0 };  // host rate
         std::atomic<double> processRate { 48000.0 }; // rate the audio path runs at
         std::atomic<int> latencySamples { 0 };
+        std::atomic<uint32_t> retrigCount { 0 }; // bumps on every LFO retrigger
+        std::atomic<float> parallelFeedbackScale { 1.0f }; // see FeedbackPredictor::parallelNormalisation
     };
     LiveState live;
 
@@ -98,6 +102,10 @@ private:
         std::atomic<float>* routing;
         std::atomic<float>* lfoFilter;
         std::atomic<float>* oversampling;
+        std::atomic<float>* lfoRetrig;
+        std::atomic<float>* lfoThreshold;
+        std::atomic<float>* filterLink;
+        std::atomic<float>* lfoOn;
     } raw;
 
     // Per-block LFO settings used by processChunk.
@@ -107,6 +115,8 @@ private:
         params::LfoTarget target = params::LfoTarget::Cutoff;
         bool modFilter1 = true, modFilter2 = false;
         double lfoIncrement = 0.0;
+        params::LfoRetrig retrig = params::LfoRetrig::Free;
+        double threshold = 0.0; // linear
     };
 
     void processChunk (juce::AudioBuffer<float>& buffer, int start, int numSamples, const BlockControls& controls);
@@ -126,9 +136,18 @@ private:
     zm::MackityStage mackity;
     zm::TempoLfo lfo;
 
+    // LFO retrigger: MIDI note-on positions in the current block, and the transient detector.
+    static constexpr int maxMidiTriggers = 256;
+    std::array<int, maxMidiTriggers> midiTriggers {};
+    int numMidiTriggers = 0, nextMidiTrigger = 0;
+    double detectorEnv = 0.0, detectorRelease = 0.0;
+    bool detectorArmed = true;
+    int detectorHold = 0, detectorHoldSamples = 0;
+
     zm::Smoother smLogCutoff, smMorph, smPoles, smFilterDrive, smFilterLevel;
     zm::Smoother smMackOn, smMackDrive, smMackOut, smMix, smOutput, smDepth;
     zm::Smoother smPostAmount, smLogPostCutoff, smPostMorph, smPostPoles, smFeedback;
+    zm::Smoother smParallelScale; // feedback scale for the two-filter sum in Parallel, updated per chunk
 
     // Feedback loop: last Mackity output per channel, through a one-pole highpass.
     double feedbackSample[2] = { 0.0, 0.0 };

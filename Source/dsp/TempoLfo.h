@@ -3,7 +3,7 @@
 // Tempo-syncable LFO. Bipolar output (-1..1).
 // When synced and the host is playing, the processor sets the phase from the
 // host's beat position at the start of each block, so the LFO stays locked to
-// the bar. Otherwise it free-runs.
+// the bar. Otherwise it free-runs, or restarts from phase 0 on each retrigger.
 
 #include <array>
 #include <cmath>
@@ -84,6 +84,13 @@ public:
     }
 
     double getPhase() const { return phase; }
+
+    // Restart the cycle (and pick a new S&H value). The output slew smooths the jump.
+    void retrigger()
+    {
+        phase = 0.0;
+        held = nextRandom();
+    }
 
     static double shapeValue (LfoShape shape, double p, double heldValue)
     {

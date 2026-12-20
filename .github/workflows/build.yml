@@ -53,7 +53,7 @@ jobs:
           mkdir -p ~/Library/Audio/Plug-Ins/Components
           cp -R "build/ZMackity_artefacts/Release/AU/Z-Mackity.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
-          auval -v aufx Zmk1 Bxkd
+          auval -v aumf Zmk1 Bxkd
 
       # Checks the release packaging scripts on every push (nothing is uploaded).
       - name: Check packaging (macOS)

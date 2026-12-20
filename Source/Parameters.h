@@ -29,6 +29,10 @@ inline constexpr auto feedback = "feedback";
 inline constexpr auto routing = "routing";
 inline constexpr auto lfoFilter = "lfoFilter";
 inline constexpr auto oversampling = "oversampling";
+inline constexpr auto lfoRetrig = "lfoRetrig";
+inline constexpr auto lfoThreshold = "lfoThreshold";
+inline constexpr auto lfoOn = "lfoOn";
+inline constexpr auto filterLink = "filterLink"; // Filter 2 follows Filter 1's Cutoff, Morph and Poles
 
 // Oversampling choices: index i runs the audio path at 2^i times the host rate.
 inline const juce::StringArray oversamplingNames { "Off", "2x", "4x", "8x" };
@@ -43,6 +47,23 @@ enum class LfoFilter
 };
 
 inline const juce::StringArray lfoFilterNames { "Filter 1", "Filter 2", "Both" };
+
+// What restarts the LFO cycle. Any retrigger mode overrides the host bar lock
+// (Sync then sets only the rate).
+enum class LfoRetrig
+{
+    Free = 0,  // free-running, or locked to the host bar when synced
+    Transient, // input level crosses the threshold
+    Midi       // MIDI note-on
+};
+
+inline const juce::StringArray lfoRetrigNames { "Free Run", "Transient", "MIDI Note" };
+
+// Transient detector: instant-attack peak follower; re-arms once the level falls
+// 6 dB below the threshold and at least the hold time has passed.
+inline constexpr double retrigReleaseMs = 50.0;
+inline constexpr double retrigHoldMs = 40.0;
+inline constexpr double retrigRearmRatio = 0.5;
 
 enum class Routing
 {

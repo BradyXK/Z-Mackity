@@ -144,6 +144,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (lfoFilter, 1), "LFO Filter", lfoFilterNames, 0));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (oversampling, 1), "Oversampling",
                                                               oversamplingNames, defaultOversampling));
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID (lfoRetrig, 1), "LFO Retrigger", lfoRetrigNames, 0));
+    layout.add (dbParam (lfoThreshold, "LFO Threshold", -60.0f, 0.0f, -24.0f));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID (filterLink, 1), "Link Filter 2", false));
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID (lfoOn, 1), "LFO On", true));
 
     return layout;
 }

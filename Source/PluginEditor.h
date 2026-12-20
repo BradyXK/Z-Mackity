@@ -26,6 +26,21 @@ public:
 
         addAndMakeVisible (slider);
         addAndMakeVisible (label);
+
+        // Covers the value box when another value is in use (Filter 2 linked to Filter 1).
+        overrideText.setJustificationType (juce::Justification::centred);
+        overrideText.setColour (juce::Label::backgroundColourId, ui::colours::panel);
+        overrideText.setColour (juce::Label::textColourId, ui::colours::text);
+        overrideText.setInterceptsMouseClicks (false, false);
+        addChildComponent (overrideText);
+    }
+
+    // Shows `text` in place of the knob's own value; empty restores it.
+    void setOverrideText (const juce::String& text)
+    {
+        overrideText.setVisible (text.isNotEmpty());
+        if (overrideText.getText() != text)
+            overrideText.setText (text, juce::dontSendNotification);
     }
 
     void setScale (float newScale)
@@ -41,12 +56,15 @@ public:
         label.setBounds (r.removeFromTop (juce::roundToInt (16.0f * scale)));
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, r.getWidth(), juce::roundToInt (18.0f * scale));
         slider.setBounds (r);
+        overrideText.setFont (juce::Font (juce::FontOptions (13.0f * scale)));
+        overrideText.setBounds (r.removeFromBottom (juce::roundToInt (18.0f * scale)));
     }
 
     juce::Slider slider;
     juce::Label label;
 
 private:
+    juce::Label overrideText;
     juce::AudioProcessorValueTreeState::SliderAttachment attachment;
     float scale = 1.0f;
 };
@@ -66,6 +84,13 @@ public:
 private:
     void timerCallback() override;
     void setModulation (Knob& knob, const char* paramId, float liveValue, bool active);
+    void updateOscillationPrediction();
+    void drawOscillationBadge (juce::Graphics&);
+
+    // Feedback amount where the loop starts to self-oscillate (above 1 = never), and whether the
+    // live feedback is past it (2), close to it (1) or not (0).
+    double oscOnset = 2.0;
+    int oscState = 0;
 
     static constexpr int baseWidth = 960;
     static constexpr int baseHeight = 820;
@@ -78,12 +103,12 @@ private:
 
     Knob cutoff, morph, poles, filterDrive, filterLevel;
     Knob mackDrive, mackOut;
-    Knob lfoRate, lfoDivision, lfoDepth;
+    Knob lfoRate, lfoDivision, lfoDepth, lfoThreshold;
     Knob mix, output;
     Knob postAmount, postCutoff, postMorph, postPoles, feedback;
 
-    juce::ToggleButton mackOn { "ON" }, lfoSync { "SYNC" };
-    juce::ComboBox lfoShape;
+    juce::ToggleButton mackOn { "ON" }, lfoSync { "SYNC" }, linkFilters { "LINK" }, lfoOn { "LFO" };
+    juce::ComboBox lfoShape, lfoRetrig;
     std::array<juce::TextButton, 4> targetButtons;
     std::array<juce::TextButton, 3> routingButtons;
     std::array<juce::TextButton, 3> lfoFilterButtons;
@@ -92,8 +117,8 @@ private:
     ui::Dialog dialog;
     ui::PresetBar presetBar;
 
-    juce::AudioProcessorValueTreeState::ButtonAttachment mackOnAttachment, lfoSyncAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAttachment;
+    juce::AudioProcessorValueTreeState::ButtonAttachment mackOnAttachment, lfoSyncAttachment, linkAttachment, lfoOnAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAttachment, retrigAttachment;
 
     struct Panel
     {

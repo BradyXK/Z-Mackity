@@ -44,18 +44,22 @@ LFO → Cutoff or Morph of Filter 1, Filter 2 or both; Mackity Drive; or Feedbac
 | Mackity | On | Bypasses Mackity with a click-free crossfade |
 | | Drive | Mackity "In Trim": 0 dB matches the Airwindows default, +40 dB is its maximum |
 | | Out | Mackity "Out Pad" |
-| LFO | Sync | Tempo-synced divisions (4 bars to 1/32 triplet). Phase locks to the host's beat while it plays |
+| LFO | LFO (on/off) | Turns the LFO's modulation on or off (fades over ~20 ms; settings are kept). The LFO controls dim while it's off |
+| | Sync | Tempo-synced divisions (4 bars to 1/32 triplet). Phase locks to the host's beat while it plays (when Retrigger is Free Run) |
 | | Rate | Division when synced, 0.02–20 Hz when free |
 | | Shape | Sine, Triangle, Saw Up, Saw Down, Square, S&H |
 | | Depth | At 100%: Cutoff ±4 octaves, Morph ±50%, Drive ±24 dB, Feedback ±50% |
 | | Target | Cutoff, Morph, (Mackity) Drive or Feedback |
 | | Filter | For Cutoff and Morph: Filter 1, Filter 2, or Both (both move by the same amount from their own settings) |
+| | Retrigger (dropdown next to Shape) | **Free Run**: runs freely, or locked to the bar when synced. **Transient**: restarts the cycle when the input crosses Thresh. **MIDI Note**: restarts on each MIDI note-on sent to the plugin (route a MIDI track to it in your DAW). In both retrigger modes, Sync sets only the rate. A lamp on the LFO display flashes on each retrigger |
+| | Thresh | Transient level, −60 to 0 dB. Re-arms once the input falls 6 dB below it (at most one trigger per 40 ms) |
 | Master | Mix, Output | Dry/wet blend and final level |
 | Header | Oversampling | Off, 2x (default), 4x or 8x. Runs both filters, Mackity and the feedback loop at that multiple of the host rate to cut aliasing. Adds a small latency (at 48 kHz: 49, 61 or 65 samples), reported to the host; the dry signal is delayed to match |
-| Filter 2 | Routing | Serial, Parallel or Dirty + Clean (switching fades briefly so it doesn't click) |
+| Filter 2 | Link | Filter 2 follows Filter 1's Cutoff, Morph and Poles. Its own knobs are greyed out and their rings show the values in use; unlinking returns to them. The LFO's Filter 1 / Filter 2 / Both choice still applies to each filter |
+| | Routing | Serial, Parallel or Dirty + Clean (switching fades briefly so it doesn't click) |
 | | Amount / Balance | Serial: how much of Filter 2 is blended in after Mackity (0% = off). Parallel modes: balance between the two paths; at 50% both play at full level, at 0% only Filter 1 |
 | | Cutoff, Morph, Poles | Same as Filter 1, set independently |
-| Feedback | Feedback | Sends Mackity's output back into the main filter's input. Near 100% a bandpass self-oscillates and keeps sounding with no input |
+| Feedback | Feedback | Sends Mackity's output back into the main filter's input. Scaled by the loop's gain (Filter 1 Drive and Level, Mackity Drive and Out), so those knobs change the tone but not where it starts to self-oscillate: from roughly 80–95% up (lower for a highpass with a high cutoff), it keeps ringing with no input. The GUI predicts the onset live from the filters' response: an amber arc on the knob marks the self-oscillation zone, and a badge reads **OSC AT n%** (amber when within 8%), **SELF-OSC** (red) once past it, or **NO SELF-OSC** if the current settings can't oscillate. In Parallel, where both filters feed the loop, the feedback is also scaled down by how much their responses overlap, so the onset stays in the same range |
 
 ## Presets
 
@@ -106,7 +110,7 @@ ctest --test-dir build -C Release --output-on-failure              # runs all of
 
 ./build/ZMackityDspTest                                              # filter/Mackity/LFO maths
 ./build/ZMackityHarness_artefacts/Release/ZMackityHarness build      # host sync, random-parameter run, GUI snapshots → build/*.png
-auval -v aufx Zmk1 Bxkd                                              # Apple AU validation
+auval -v aumf Zmk1 Bxkd                                              # Apple AU validation
 ./build/ZMackityClapTest build/ZMackity_artefacts/Release/CLAP/Z-Mackity.clap   # loads the CLAP, lists params, processes audio
 ```
 

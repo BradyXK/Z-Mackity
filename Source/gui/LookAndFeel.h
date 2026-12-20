@@ -22,6 +22,7 @@ namespace colours
 
 // Slider property set by the editor: the knob's live modulated position (0..1).
 inline const juce::Identifier modPosition { "modPosition" };
+inline const juce::Identifier oscZone { "oscZone" }; // knob position where self-oscillation starts
 
 class LookAndFeel : public juce::LookAndFeel_V4
 {
@@ -82,6 +83,21 @@ public:
         g.strokePath (arc (startAngle, endAngle, arcR), stroke);
         g.setColour (accent.withAlpha (slider.isEnabled() ? 1.0f : 0.4f));
         g.strokePath (arc (startAngle, angle, arcR), stroke);
+
+        // Self-oscillation zone: a thin outer arc from the onset to the end, with a tick at the onset.
+        const auto& zone = slider.getProperties()[oscZone];
+        if (! zone.isVoid())
+        {
+            const float zoneAngle = startAngle + juce::jlimit (0.0f, 1.0f, (float) (double) zone) * (endAngle - startAngle);
+            const float outer = arcR + lineW * 1.1f;
+            const auto warn = juce::Colour (0xffffb347);
+            g.setColour (warn.withAlpha (0.85f));
+            g.strokePath (arc (zoneAngle, endAngle, outer),
+                          juce::PathStrokeType (lineW * 0.45f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+            g.drawLine (juce::Line<float> (centre.getPointOnCircumference (arcR - lineW * 0.6f, zoneAngle),
+                                           centre.getPointOnCircumference (outer + lineW * 0.6f, zoneAngle)),
+                        juce::jmax (1.5f, lineW * 0.3f));
+        }
 
         // Live modulation: a band from the set value to the modulated value, plus a dot.
         const auto& mod = slider.getProperties()[modPosition];
