@@ -12,11 +12,7 @@ By BradyXK Designs.
 
 Prebuilt plugins for macOS (Apple Silicon + Intel) and Windows are on the [Releases page](https://github.com/BradyXK/Z-Mackity/releases). Each zip has an `INSTALL.txt`.
 
-The macOS builds aren't signed with a paid Apple Developer ID, so after unzipping you need to clear the download quarantine flag before your DAW will load them:
-
-```bash
-xattr -dr com.apple.quarantine ~/Downloads/Z-Mackity-*-macOS
-```
+From version 0.3.0 the macOS builds are signed with an Apple Developer ID and notarized by Apple, so they open without warnings. Earlier releases (0.1.0 and 0.2.0) are unsigned: after unzipping, run `xattr -dr com.apple.quarantine ~/Downloads/Z-Mackity-*-macOS` before your DAW will load them.
 
 ## Signal flow
 
@@ -97,11 +93,17 @@ GitHub Actions builds and tests every push on macOS and Windows. See [.github/wo
 Bump `VERSION` in `project(ZMackity ...)` in `CMakeLists.txt`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 [.github/workflows/release.yml](.github/workflows/release.yml) builds a universal macOS binary and a Windows binary, runs the tests, packages each with [scripts/package-macos.sh](scripts/package-macos.sh) / [scripts/package-windows.ps1](scripts/package-windows.ps1) and publishes a GitHub release with both zips. The release fails if the tag doesn't match the CMake version.
+
+macOS signing and notarization use five repository secrets: `MACOS_CERT_P12` (the Developer ID Application certificate and key as a base64 `.p12`), `MACOS_CERT_PASSWORD`, and an App Store Connect API key as `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. The workflow imports the certificate into a temporary keychain, signs every bundle with the hardened runtime (the Standalone app with [packaging/Standalone.entitlements](packaging/Standalone.entitlements) for audio input), notarizes them, staples a ticket to each and checks them with Gatekeeper; any failure stops the release. Without the secrets (forks, or the per-push packaging check) the bundles get ad-hoc signatures instead. To sign and notarize locally, store a notarytool profile once with `xcrun notarytool store-credentials` and run:
+
+```bash
+MACOS_SIGN_IDENTITY="Developer ID Application" NOTARY_PROFILE=<profile> scripts/package-macos.sh build <version> dist
+```
 
 ## Tests
 

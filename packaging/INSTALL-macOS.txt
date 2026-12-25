@@ -1,20 +1,11 @@
 Z-Mackity @VERSION@ for macOS
 by BradyXK Designs - https://github.com/BradyXK/Z-Mackity
 
-Works on Apple Silicon and Intel Macs.
+Works on Apple Silicon and Intel Macs. Signed with an Apple Developer ID and
+notarized by Apple, so macOS opens it without warnings.
 
 
-1. CLEAR THE DOWNLOAD FLAG (required)
-
-These plugins aren't signed with a paid Apple Developer ID, so macOS
-quarantines them when downloaded and DAWs will refuse to load them.
-Open Terminal and run this, with the path to this unzipped folder
-(you can drag the folder into the Terminal window to type its path):
-
-    xattr -dr com.apple.quarantine ~/Downloads/Z-Mackity-@VERSION@-macOS
-
-
-2. COPY THE PLUGINS
+1. COPY THE PLUGINS
 
 Copy the formats you use into your plugin folders. In Finder, use
 Go > Go to Folder... and paste the path.
@@ -23,10 +14,9 @@ Go > Go to Folder... and paste the path.
     VST3/Z-Mackity.vst3        ->  ~/Library/Audio/Plug-Ins/VST3/
     AU/Z-Mackity.component     ->  ~/Library/Audio/Plug-Ins/Components/
 
-Or do steps 1 and 2 in one go from Terminal:
+Or from Terminal:
 
     cd ~/Downloads/Z-Mackity-@VERSION@-macOS
-    xattr -dr com.apple.quarantine .
     mkdir -p ~/Library/Audio/Plug-Ins/{CLAP,VST3,Components}
     cp -R CLAP/Z-Mackity.clap ~/Library/Audio/Plug-Ins/CLAP/
     cp -R VST3/Z-Mackity.vst3 ~/Library/Audio/Plug-Ins/VST3/
@@ -36,14 +26,14 @@ Standalone/Z-Mackity.app runs without a DAW; copy it to Applications
 if you want it.
 
 
-3. RESCAN IN YOUR DAW
+2. RESCAN IN YOUR DAW
 
 Restart your DAW or rescan plugins. Z-Mackity is listed under
 "BradyXK Designs". Logic Pro may need a restart to pick up the AU. In Logic it is
 listed under Audio Units > MIDI-controlled Effects (so it can take MIDI for the LFO retrigger).
 
 
-UPDATING: quit your DAW, then repeat steps 1-2 (replace the old files).
+UPDATING: quit your DAW, then repeat step 1 (replace the old files).
 
 UNINSTALLING: delete the files from the plugin folders above. Your
 presets are in ~/Library/Audio/Presets/BradyXK Designs/Z-Mackity/.

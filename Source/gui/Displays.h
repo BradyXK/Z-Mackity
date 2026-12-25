@@ -165,7 +165,7 @@ public:
         const char* names[] = { "LP", "BP", "HP" };
         for (int i = 0; i < 3; ++i)
         {
-            const float x = xForMorph (i * 0.5f);
+            const float x = xForMorph ((float) i * 0.5f);
             const float weight = (float) (i == 0 ? zm::morphWeights (liveMorph).lp
                                                  : i == 1 ? zm::morphWeights (liveMorph).bp : zm::morphWeights (liveMorph).hp);
             g.setColour (colours::dim.interpolatedWith (colours::filter, weight));

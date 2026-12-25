@@ -32,6 +32,8 @@ juce_add_plugin(ZMackity
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT  "Z-Mackity processes audio from your input device."
     COPY_PLUGIN_AFTER_BUILD     ${ZMACKITY_COPY_PLUGINS}
     AU_MAIN_TYPE                kAudioUnitType_MusicEffect
     VST3_CATEGORIES             Fx Filter Distortion
