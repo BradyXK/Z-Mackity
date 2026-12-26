@@ -33,6 +33,11 @@ BUNDLES=("$STAGE"/CLAP/*.clap "$STAGE"/VST3/*.vst3 "$STAGE"/AU/*.component "$STA
 IDENTITY="${MACOS_SIGN_IDENTITY:-}"
 
 for bundle in "${BUNDLES[@]}"; do
+    # A failed or partial build can leave a bundle without its binary; don't package it.
+    if [[ ! -f "$bundle/Contents/MacOS/Z-Mackity" ]]; then
+        echo "error: $(basename "$bundle") has no binary; is the build complete?" >&2
+        exit 1
+    fi
     if [[ -n "$IDENTITY" ]]; then
         # Hardened runtime and a secure timestamp are required for notarization. The Standalone
         # app also needs the audio-input entitlement, or the hardened runtime blocks its input.

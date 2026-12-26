@@ -77,8 +77,17 @@ jobs:
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           if [[ -z "$MACOS_CERT_P12" ]]; then
+            # A tagged release must be signed; a manual run may fall back to ad-hoc for testing.
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::MACOS_CERT_P12 secret is missing or empty; refusing to publish an unsigned release"
+              exit 1
+            fi
             echo "::warning::No signing certificate in secrets; packaging with ad-hoc signatures"
             exit 0
+          fi
+          if [[ -z "$NOTARY_KEY_P8" || -z "$NOTARY_KEY_ID" || -z "$NOTARY_ISSUER_ID" ]]; then
+            echo "::error::Notarization secrets (NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER_ID) are incomplete"
+            exit 1
           fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
           keychain_password="$(openssl rand -base64 24)"
@@ -109,14 +118,12 @@ jobs:
           fi
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-          if [[ -n "$NOTARY_KEY_P8" ]]; then
-            printf '%s' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
-            {
-              echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8"
-              echo "NOTARY_KEY_ID=$NOTARY_KEY_ID"
-              echo "NOTARY_ISSUER_ID=$NOTARY_ISSUER_ID"
-            } >> "$GITHUB_ENV"
-          fi
+          printf '%s' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          {
+            echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8"
+            echo "NOTARY_KEY_ID=$NOTARY_KEY_ID"
+            echo "NOTARY_ISSUER_ID=$NOTARY_ISSUER_ID"
+          } >> "$GITHUB_ENV"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
